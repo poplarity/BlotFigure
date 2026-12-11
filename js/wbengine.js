@@ -1024,7 +1024,7 @@
       .sort((i, k) => (Math.abs(pieceTop(pieces[i]) - pieceTop(pieces[k])) < 60 ? pieces[i].cx - pieces[k].cx : pieceTop(pieces[i]) - pieceTop(pieces[k])))
       .forEach((ri, rank) => pieceRank.set(ri, rank));
     if(opt.autoMarkerLanes===false) {
-      const splitOpt = {
+      const defaultSplitOpt = {
         dividerLane: opt.dividerLane,
         dividerFrac: opt.dividerFrac,
         leftLaneCount: opt.leftLaneCount,
@@ -1035,8 +1035,9 @@
       out=out.flatMap(r=>{
         const sg=r.segs[0],pc=pieces[sg.region];
         if(r.strength<strengths[r.region]*.1)return [];
+        const pieceSplit = Array.isArray(opt.pieceSplits) && opt.pieceSplits[sg.region] ? opt.pieceSplits[sg.region] : defaultSplitOpt;
         const fullFits=chemis.map((c,k)=>detectBoxLanes({w:c.img.w,h:c.img.h,data:sigs[k].cs.sig},frame(pc.cx,pc.cy,pc.angle),-pc.w/2,pc.w/2,sg.vc-r.above,sg.vc+r.below,{}));
-        const blocks=signalBlocks(compImg,regions[sg.region],sg,f,pc,splitOpt,fullFits);
+        const blocks=signalBlocks(compImg,regions[sg.region],sg,f,pc,pieceSplit,fullFits);
         return blocks.map(block=>{
           const rg=regions[sg.region],F=frame(rg.cx,rg.cy,rg.angle),pitch=block.pitch;
           const band=bandInBox(compImg,F,block.lanes,pitch*.3,Math.max(-rg.h/2,(sg.vc-r.above)/f),Math.min(rg.h/2,(sg.vc+r.below)/f),null);
@@ -1044,11 +1045,13 @@
           const vc=band.v*f,b0=(band.v0-band.v)*f,b1=(band.v1-band.v)*f,h=(band.v1-band.v)*f,margin=Math.max(clamp(h*2.5,16,100),pitch*f*.45);
           const above=Math.min(-b0+margin,vc+pc.h/2-2),below=Math.min(b1+margin,pc.h/2-vc-2);
           const [ox,oy]=toImg(frame(pc.cx,pc.cy,pc.angle),(block.x0+block.x1)*f/2,vc);
-          return {...r,ox,oy,above,below,bandH:h,localRel:band.rel,partialBlock:false,dividerSide:block.dividerSide||null,stripOrder:pieceRank.get(sg.region)??sg.region,segs:[{...sg,vc,b0,b1,
+          const segIdx = Number.isInteger(block.segmentIndex) ? block.segmentIndex : 0;
+          const targetCol = Number.isInteger(block.targetColumnIndex) && block.targetColumnIndex >= 1 ? block.targetColumnIndex : (block.dividerSide === 'right' ? 2 : 1);
+          return {...r,ox,oy,above,below,bandH:h,localRel:band.rel,partialBlock:false,dividerSide:block.dividerSide||null,segmentIndex:segIdx,targetColumnIndex:targetCol,stripOrder:pieceRank.get(sg.region)??sg.region,segs:[{...sg,vc,b0,b1,
             ms:Array.from({length:block.count},(_,i)=>i),x0:block.x0*f,x1:block.x1*f,laneCount:block.count,
             signalLanes:block.lanes.map(u=>u*f),signalPitch:pitch*f,evidenceLaneCount:block.trustedCount||null,
             countOrigin:block.countOrigin||undefined,expectedLaneCount:block.expectedCount||undefined,
-            dividerSide:block.dividerSide||null,minLanePitch:(block.minPitch||0)*f}]};
+            dividerSide:block.dividerSide||null,segmentIndex:segIdx,targetColumnIndex:targetCol,minLanePitch:(block.minPitch||0)*f}]};
         }).filter(Boolean);
       });
       // The same pair can be seen in a main band, doublet or nearby smear. One box may
@@ -1057,6 +1060,8 @@
       out=out.filter(r=>r.localRel==null||r.localRel>=localMax[r.region]*.15);
       out.forEach(r=>{r.weakCandidate=r.localRel!=null && r.localRel<localMax[r.region]*.3;});
       const sameArea=(a,b)=>{
+        if((a.segmentIndex??0)!==(b.segmentIndex??0))return false;
+        if((a.targetColumnIndex||1)!==(b.targetColumnIndex||1))return false;
         if((a.dividerSide||null)!==(b.dividerSide||null))return false;
         const s=a.segs[0],t=b.segs[0];if(t.region!==s.region||s.x0==null||t.x0==null)return false;
         const overlap=Math.max(0,Math.min(s.x1,t.x1)-Math.max(s.x0,t.x0));
@@ -1117,6 +1122,7 @@
       if (sa && sb && a.region === b.region) {
         const dv = sa.vc - sb.vc, tol = Math.max(10, 0.6 * Math.max(a.bandH || 12, b.bandH || 12));
         if (Math.abs(dv) > tol) return dv;
+        if ((a.segmentIndex ?? 0) !== (b.segmentIndex ?? 0)) return (a.segmentIndex ?? 0) - (b.segmentIndex ?? 0);
         if (a.dividerSide && b.dividerSide && a.dividerSide !== b.dividerSide) return (a.dividerSide === 'right') - (b.dividerSide === 'right');
         if (sa.x0 != null && sb.x0 != null && Math.abs(sa.x0 - sb.x0) > 1) return sa.x0 - sb.x0;
       }
@@ -1135,6 +1141,14 @@
     const dividerFrac = Number.isFinite(splitOpt.dividerFrac) && splitOpt.dividerFrac > 0.04 && splitOpt.dividerFrac < 0.96 ? splitOpt.dividerFrac : null;
     const leftReq = Number.isInteger(splitOpt.leftLaneCount) && splitOpt.leftLaneCount >= 1 && splitOpt.leftLaneCount <= 60 ? splitOpt.leftLaneCount : 0;
     const rightReq = Number.isInteger(splitOpt.rightLaneCount) && splitOpt.rightLaneCount >= 1 && splitOpt.rightLaneCount <= 60 ? splitOpt.rightLaneCount : 0;
+    const explicitDividers = Array.isArray(splitOpt.dividers)
+      ? splitOpt.dividers.filter(d => d && (Number.isFinite(d.frac) || Number.isInteger(d.lane))).slice().sort((a, b) => (a.frac ?? 0.5) - (b.frac ?? 0.5))
+      : null;
+    const explicitSegments = Array.isArray(splitOpt.segments) ? splitOpt.segments : null;
+    const unsplitTargetCol = (!explicitDividers || !explicitDividers.length) && explicitSegments && explicitSegments[0] && Number.isInteger(explicitSegments[0].col) && explicitSegments[0].col >= 1
+      ? explicitSegments[0].col : 1;
+    const unsplitReqLanes = (!explicitDividers || !explicitDividers.length) && explicitSegments && explicitSegments[0] && Number.isInteger(explicitSegments[0].lanes) && explicitSegments[0].lanes >= 1 && explicitSegments[0].lanes <= 60
+      ? explicitSegments[0].lanes : 0;
     const win=sampleWindow(img,frame(rg.cx,rg.cy,rg.angle),-rg.w/2,rg.w/2,(sg.vc+sg.b0)/f,(sg.vc+sg.b1)/f,1);
     const profile=new Float32Array(win.w);
     for(let x=0;x<win.w;x++){for(let y=0;y<win.h;y++)profile[x]+=win.data[y*win.w+x];profile[x]/=win.h;}
@@ -1151,16 +1165,119 @@
     const strongest=bands.slice().sort((a,b)=>b.mass-a.mass)[0];
     if(!strongest)return [];
     let use=bands.filter(b=>b.width>=strongest.width*.15 && b.width<=strongest.width*3 && b.mass>=strongest.mass*.025);
+    // Multi-divider (1..K dividers, adjustable skip width / spanLanes, per-segment lane count & target column)
+    if (explicitDividers && explicitDividers.length > 0) {
+      const K = explicitDividers.length;
+      const segOf = idx => {
+        const s = explicitSegments && explicitSegments[idx];
+        return {
+          col: s && Number.isInteger(s.col) && s.col >= 1 ? s.col : (idx + 1),
+          lanes: s && Number.isInteger(s.lanes) && s.lanes >= 1 && s.lanes <= 60 ? s.lanes : 0
+        };
+      };
+      // Exact lattice fast-path when 1 unpinned single-lane divider matches pc.roles without custom lane overrides
+      if (K === 1 && !explicitDividers[0].pinnedFrac && !explicitDividers[0].widthFrac && (explicitDividers[0].spanLanes || 1) === 1
+        && Number.isInteger(explicitDividers[0].lane) && explicitDividers[0].lane > 0 && explicitDividers[0].lane <= pc.roles.length
+        && !segOf(0).lanes && !segOf(1).lanes) {
+        const d = explicitDividers[0].lane - 1, p = pc.pitch / f, u = (pc.u0 + d * pc.pitch) / f;
+        use = use.filter(b => Math.abs(b.u - u) > p * 0.4);
+        const blocks = [];
+        for (const [a, z, sIdx, side] of [[0, d - 1, 0, 'left'], [d + 1, pc.roles.length - 1, 1, 'right']]) {
+          const n = z - a + 1; if (n < 1) continue;
+          const lanes = Array.from({ length: n }, (_, i) => (pc.u0 + (a + i) * pc.pitch) / f);
+          const supports = lanes.filter(x => use.some(b => Math.abs(b.u - x) < Math.max(p * 0.35, b.width * 0.5 - p * 0.05)));
+          if (supports.length < Math.min(2, n)) continue;
+          blocks.push({
+            x0: Math.max(-rg.w / 2, lanes[0] - p / 2), x1: Math.min(rg.w / 2, lanes[n - 1] + p / 2),
+            count: n, pitch: p, lanes, trustedCount: n, minPitch: p * 0.5,
+            dividerSide: side, segmentIndex: sIdx, targetColumnIndex: segOf(sIdx).col
+          });
+        }
+        return blocks;
+      }
+      const distances0 = use.slice(1).map((b, i) => b.u - use[i].u).sort((a, b) => a - b);
+      const sumReqLanes = Array.from({ length: K + 1 }, (_, i) => segOf(i).lanes || 4).reduce((s, v) => s + v, 0) + explicitDividers.reduce((s, d) => s + Math.max(1, d.spanLanes || 1), 0);
+      const pEst = pc.pitch > 0 ? pc.pitch / f : (distances0[Math.floor((distances0.length - 1) / 2)] || Math.max(6, rg.w / Math.max(4, sumReqLanes)));
+      const allSlots = Array.from({ length: pc.roles.length }, (_, m) => (pc.u0 + m * pc.pitch) / f);
+      const zones = explicitDividers.map((d, idx) => {
+        const span = Math.max(1, Math.min(8, Math.round(d.spanLanes || 1)));
+        let uCenter;
+        if (K === 1 && !d.pinnedFrac) {
+          const lReq = segOf(0).lanes, rReq = segOf(1).lanes, dLane = Number.isInteger(d.lane) && d.lane > 0 ? d.lane : 0;
+          if (dLane > 0 && dLane <= allSlots.length && (!lReq && !rReq || lReq + span + rReq === allSlots.length)) {
+            uCenter = span > 1 && dLane - 1 + span - 1 < allSlots.length ? (allSlots[dLane - 1] + allSlots[dLane - 1 + span - 1]) / 2 : allSlots[dLane - 1];
+          } else if (lReq > 0 && rReq > 0) {
+            const total = lReq + span + rReq, nom = -rg.w / 2 + ((lReq + span * 0.5) / total) * rg.w;
+            uCenter = span === 1 && allSlots.length > lReq && Math.abs(allSlots[lReq] - nom) < pEst * 1.4 ? allSlots[lReq] : nom;
+          } else if (Number.isFinite(d.frac)) {
+            uCenter = (clamp(d.frac, 0.05, 0.95) - 0.5) * rg.w;
+          } else {
+            const dIdx = Math.max(1, (dLane || ((lReq || 4) + 1)) - 1);
+            uCenter = dIdx < allSlots.length ? allSlots[dIdx] : clamp(-rg.w / 2 + (dIdx + 0.5) * pEst, -rg.w / 2 + pEst * 0.8, rg.w / 2 - pEst * 0.8);
+          }
+        } else {
+          const frac = Number.isFinite(d.frac) ? clamp(d.frac, 0.05, 0.95) : (idx + 1) / (K + 1);
+          uCenter = (frac - 0.5) * rg.w;
+        }
+        const halfW = d.widthFrac > 0 ? Math.max(pEst * 0.36, (d.widthFrac * rg.w) / 2) : pEst * (0.38 + (span - 1) * 0.5);
+        return { uCenter, u0: uCenter - halfW, u1: uCenter + halfW };
+      }).sort((a, b) => a.uCenter - b.uCenter);
+
+      const clear = use.filter(b => !zones.some(z => b.u >= z.u0 && b.u <= z.u1));
+      const F = frame(rg.cx, rg.cy, rg.angle), v0 = (sg.vc + sg.b0) / f, v1 = (sg.vc + sg.b1) / f;
+      const blocks = [];
+      for (let sIdx = 0; sIdx <= K; sIdx++) {
+        const w0 = sIdx === 0 ? -rg.w / 2 : zones[sIdx - 1].u1;
+        const w1 = sIdx === K ? rg.w / 2 : zones[sIdx].u0;
+        const seg = segOf(sIdx), req = seg.lanes, colIndex = seg.col;
+        const side = K === 1 ? (sIdx === 0 ? 'left' : 'right') : ('seg' + sIdx);
+        if (!(w1 - w0 > Math.max(6, pEst * 0.7))) continue;
+        const sb = clear.filter(b => b.u >= w0 - pEst * 0.1 && b.u <= w1 + pEst * 0.1);
+        if (!sb.length) continue;
+        const latSlots = allSlots.filter(u => u >= w0 - pEst * 0.15 && u <= w1 + pEst * 0.15);
+        const widths = sb.map(b => b.width).sort((a, b) => a - b), minP = (widths[Math.floor((widths.length - 1) / 2)] || pEst * 0.5) * 0.85;
+        if (req > 0) {
+          if (latSlots.length === req) {
+            const supports = latSlots.filter(x => sb.some(b => Math.abs(b.u - x) < Math.max(pEst * 0.35, b.width * 0.5 - pEst * 0.05)));
+            if (supports.length < Math.min(2, req)) continue;
+            blocks.push({ x0: Math.max(-rg.w / 2, latSlots[0] - pEst / 2), x1: Math.min(rg.w / 2, latSlots[req - 1] + pEst / 2), count: req, pitch: pEst, lanes: latSlots, trustedCount: req, expectedCount: req, minPitch: pEst * 0.5, dividerSide: side, segmentIndex: sIdx, targetColumnIndex: colIndex });
+          } else {
+            const fit = detectBoxLanes(img, F, w0, w1, v0, v1, { count: req, pitch: pEst });
+            if (!fit.lanes.length) continue;
+            const p = fit.pitch > 2 ? fit.pitch : (w1 - w0) / req;
+            const supports = fit.lanes.filter(x => sb.some(b => Math.abs(b.u - x) < Math.max(p * 0.42, b.width * 0.55)));
+            if (supports.length < Math.min(2, req) && sb.reduce((s, b) => s + b.width, 0) < p * Math.min(2, req) * 0.65) continue;
+            blocks.push({ x0: Math.max(-rg.w / 2, fit.lanes[0] - p / 2), x1: Math.min(rg.w / 2, fit.lanes[req - 1] + p / 2), count: req, pitch: p, lanes: fit.lanes, trustedCount: req, expectedCount: req, countOrigin: fit.confident ? 'image' : 'reference', minPitch: minP, dividerSide: side, segmentIndex: sIdx, targetColumnIndex: colIndex });
+          }
+        } else if (latSlots.length >= 2) {
+          const supports = latSlots.filter(x => sb.some(b => Math.abs(b.u - x) < Math.max(pEst * 0.35, b.width * 0.5 - pEst * 0.05)));
+          if (supports.length < 2) continue;
+          const n = latSlots.length;
+          blocks.push({ x0: Math.max(-rg.w / 2, latSlots[0] - pEst / 2), x1: Math.min(rg.w / 2, latSlots[n - 1] + pEst / 2), count: n, pitch: pEst, lanes: latSlots, trustedCount: n, minPitch: pEst * 0.5, dividerSide: side, segmentIndex: sIdx, targetColumnIndex: colIndex });
+        } else {
+          const bx0 = Math.max(w0, sb[0].u - pEst * 0.6), bx1 = Math.min(w1, sb[sb.length - 1].u + pEst * 0.6);
+          if (!(bx1 - bx0 > pEst * 0.8)) continue;
+          const fit = detectBoxLanes(img, F, bx0, bx1, v0, v1, { pitch: pEst, minPitch: minP });
+          const distinct = sb.length >= 2 && sb.every(b => b.width < (widths[Math.floor((widths.length - 1) / 2)] || b.width) * 1.65);
+          const gaps = sb.slice(1).map((b, i) => b.u - sb[i].u).sort((a, b) => a - b), pRun = gaps[gaps.length >> 1] || pEst;
+          const lanes = fit.confident && fit.lanes.length >= 2 ? fit.lanes : distinct ? sb.map(b => b.u) : fit.lanes;
+          if (lanes.length < 2) continue;
+          const p = fit.confident && fit.lanes.length >= 2 ? fit.pitch : pRun;
+          blocks.push({ x0: Math.max(-rg.w / 2, lanes[0] - p / 2), x1: Math.min(rg.w / 2, lanes[lanes.length - 1] + p / 2), count: lanes.length, pitch: p, lanes, trustedCount: lanes.length, minPitch: minP, dividerSide: side, segmentIndex: sIdx, targetColumnIndex: colIndex });
+        }
+      }
+      return blocks;
+    }
     if(dividerLane>0 && dividerLane<=pc.roles.length && dividerFrac==null && !leftReq && !rightReq){
       const d=dividerLane-1,p=pc.pitch/f,u=(pc.u0+d*pc.pitch)/f;use=use.filter(b=>Math.abs(b.u-u)>p*.4);
       const blocks=[];
-      for(const [a,z,side] of [[0,d-1,'left'],[d+1,pc.roles.length-1,'right']]){
+      for(const [a,z,sIdx,side] of [[0,d-1,0,'left'],[d+1,pc.roles.length-1,1,'right']]){
         const n=z-a+1;if(n<1)continue;const lanes=Array.from({length:n},(_,i)=>(pc.u0+(a+i)*pc.pitch)/f);
         const supports=lanes.filter(x=>use.some(b=>Math.abs(b.u-x)<Math.max(p*.35,b.width*.5-p*.05)));
         // Explicit boundaries can retain a weak/empty lane, but still require local
         // signal at two distinct lane positions before creating a multi-lane box.
         if(supports.length<Math.min(2,n))continue;
-        blocks.push({x0:Math.max(-rg.w/2,lanes[0]-p/2),x1:Math.min(rg.w/2,lanes[n-1]+p/2),count:n,pitch:p,lanes,trustedCount:n,minPitch:p*.5,dividerSide:side});
+        blocks.push({x0:Math.max(-rg.w/2,lanes[0]-p/2),x1:Math.min(rg.w/2,lanes[n-1]+p/2),count:n,pitch:p,lanes,trustedCount:n,minPitch:p*.5,dividerSide:side,segmentIndex:sIdx,targetColumnIndex:sIdx+1});
       }
       return blocks;
     }
@@ -1183,7 +1300,7 @@
       const clear=use.filter(b=>Math.abs(b.u-uDiv)>pEst*.38);
       const F=frame(rg.cx,rg.cy,rg.angle),v0=(sg.vc+sg.b0)/f,v1=(sg.vc+sg.b1)/f;
       const blocks=[];
-      for(const [w0,w1,side,req] of [[-rg.w/2,uDiv-pEst*.38,'left',leftReq],[uDiv+pEst*.38,rg.w/2,'right',rightReq]]){
+      for(const [w0,w1,sIdx,side,req] of [[-rg.w/2,uDiv-pEst*.38,0,'left',leftReq],[uDiv+pEst*.38,rg.w/2,1,'right',rightReq]]){
         if(!(w1-w0>Math.max(6,pEst*.7)))continue;
         const sb=clear.filter(b=>b.u>=w0-pEst*.1&&b.u<=w1+pEst*.1);
         if(!sb.length)continue;
@@ -1193,20 +1310,20 @@
           if(latSlots.length===req){
             const supports=latSlots.filter(x=>sb.some(b=>Math.abs(b.u-x)<Math.max(pEst*.35,b.width*.5-pEst*.05)));
             if(supports.length<Math.min(2,req))continue;
-            blocks.push({x0:Math.max(-rg.w/2,latSlots[0]-pEst/2),x1:Math.min(rg.w/2,latSlots[req-1]+pEst/2),count:req,pitch:pEst,lanes:latSlots,trustedCount:req,expectedCount:req,minPitch:pEst*.5,dividerSide:side});
+            blocks.push({x0:Math.max(-rg.w/2,latSlots[0]-pEst/2),x1:Math.min(rg.w/2,latSlots[req-1]+pEst/2),count:req,pitch:pEst,lanes:latSlots,trustedCount:req,expectedCount:req,minPitch:pEst*.5,dividerSide:side,segmentIndex:sIdx,targetColumnIndex:sIdx+1});
           }else{
             const fit=detectBoxLanes(img,F,w0,w1,v0,v1,{count:req,pitch:pEst});
             if(!fit.lanes.length)continue;
             const p=fit.pitch>2?fit.pitch:(w1-w0)/req;
             const supports=fit.lanes.filter(x=>sb.some(b=>Math.abs(b.u-x)<Math.max(p*.42,b.width*.55)));
             if(supports.length<Math.min(2,req) && sb.reduce((s,b)=>s+b.width,0)<p*Math.min(2,req)*.65)continue;
-            blocks.push({x0:Math.max(-rg.w/2,fit.lanes[0]-p/2),x1:Math.min(rg.w/2,fit.lanes[req-1]+p/2),count:req,pitch:p,lanes:fit.lanes,trustedCount:req,expectedCount:req,countOrigin:fit.confident?'image':'reference',minPitch:minP,dividerSide:side});
+            blocks.push({x0:Math.max(-rg.w/2,fit.lanes[0]-p/2),x1:Math.min(rg.w/2,fit.lanes[req-1]+p/2),count:req,pitch:p,lanes:fit.lanes,trustedCount:req,expectedCount:req,countOrigin:fit.confident?'image':'reference',minPitch:minP,dividerSide:side,segmentIndex:sIdx,targetColumnIndex:sIdx+1});
           }
         }else if(latSlots.length>=2){
           const supports=latSlots.filter(x=>sb.some(b=>Math.abs(b.u-x)<Math.max(pEst*.35,b.width*.5-pEst*.05)));
           if(supports.length<2)continue;
           const n=latSlots.length;
-          blocks.push({x0:Math.max(-rg.w/2,latSlots[0]-pEst/2),x1:Math.min(rg.w/2,latSlots[n-1]+pEst/2),count:n,pitch:pEst,lanes:latSlots,trustedCount:n,minPitch:pEst*.5,dividerSide:side});
+          blocks.push({x0:Math.max(-rg.w/2,latSlots[0]-pEst/2),x1:Math.min(rg.w/2,latSlots[n-1]+pEst/2),count:n,pitch:pEst,lanes:latSlots,trustedCount:n,minPitch:pEst*.5,dividerSide:side,segmentIndex:sIdx,targetColumnIndex:sIdx+1});
         }else{
           const bx0=Math.max(w0,sb[0].u-pEst*.6),bx1=Math.min(w1,sb[sb.length-1].u+pEst*.6);
           if(!(bx1-bx0>pEst*.8))continue;
@@ -1216,10 +1333,20 @@
           const lanes=fit.confident&&fit.lanes.length>=2?fit.lanes:distinct?sb.map(b=>b.u):fit.lanes;
           if(lanes.length<2)continue;
           const p=fit.confident&&fit.lanes.length>=2?fit.pitch:pRun;
-          blocks.push({x0:Math.max(-rg.w/2,lanes[0]-p/2),x1:Math.min(rg.w/2,lanes[lanes.length-1]+p/2),count:lanes.length,pitch:p,lanes,trustedCount:lanes.length,minPitch:minP,dividerSide:side});
+          blocks.push({x0:Math.max(-rg.w/2,lanes[0]-p/2),x1:Math.min(rg.w/2,lanes[lanes.length-1]+p/2),count:lanes.length,pitch:p,lanes,trustedCount:lanes.length,minPitch:minP,dividerSide:side,segmentIndex:sIdx,targetColumnIndex:sIdx+1});
         }
       }
       return blocks;
+    }
+    // Unsplit strip with explicit per-strip expected lane count (if requested)
+    if (unsplitReqLanes > 0) {
+      const F = frame(rg.cx, rg.cy, rg.angle), v0 = (sg.vc + sg.b0) / f, v1 = (sg.vc + sg.b1) / f;
+      const pEst = pc.pitch > 0 ? pc.pitch / f : rg.w / unsplitReqLanes;
+      const fit = detectBoxLanes(img, F, -rg.w / 2, rg.w / 2, v0, v1, { count: unsplitReqLanes, pitch: pEst });
+      if (fit.lanes.length === unsplitReqLanes) {
+        const p = fit.pitch > 2 ? fit.pitch : rg.w / unsplitReqLanes;
+        return [{ x0: Math.max(-rg.w / 2, fit.lanes[0] - p / 2), x1: Math.min(rg.w / 2, fit.lanes[unsplitReqLanes - 1] + p / 2), count: unsplitReqLanes, pitch: p, lanes: fit.lanes, trustedCount: unsplitReqLanes, expectedCount: unsplitReqLanes, countOrigin: fit.confident ? 'image' : 'reference', minPitch: p * 0.45, segmentIndex: 0, targetColumnIndex: unsplitTargetCol }];
+      }
     }
     // A well-supported continuous lattice in the original exposures also includes
     // faint end lanes and fused bright bands that the HDR threshold can miss.
@@ -1231,7 +1358,7 @@
     }
     votes.sort((a,b)=>b.n-a.n||b.fit.support-a.fit.support);
     if(votes[0]&&votes[0].n>=Math.min(2,fullFits.length)){
-      const fit=votes[0].fit;return [{x0:-rg.w/2,x1:rg.w/2,lanes:fit.lanes.map(u=>u/f),pitch:fit.pitch/f,count:fit.lanes.length,trustedCount:fit.lanes.length,minPitch:minWidthPitch}];
+      const fit=votes[0].fit;return [{x0:-rg.w/2,x1:rg.w/2,lanes:fit.lanes.map(u=>u/f),pitch:fit.pitch/f,count:fit.lanes.length,trustedCount:fit.lanes.length,minPitch:minWidthPitch,segmentIndex:0,targetColumnIndex:unsplitTargetCol}];
     }
     const distances=use.slice(1).map((b,i)=>b.u-use[i].u).sort((a,b)=>a-b);
     const typicalGap=distances[Math.floor((distances.length-1)/2)]||pc.pitch/f;
@@ -1248,7 +1375,7 @@
       const fit=detectBoxLanes(img,frame(rg.cx,rg.cy,rg.angle),x0,x1,(sg.vc+sg.b0)/f,(sg.vc+sg.b1)/f,{minPitch});
       const distinct=run.every(b=>b.width<widths[Math.floor((widths.length-1)/2)]*1.65);
       const lanes=distinct?run.map(b=>b.u):fit.lanes.length>=2?fit.lanes:run.map(b=>b.u),pitch=distinct?p:fit.lanes.length>=2?fit.pitch:p;
-      blocks.push({x0,x1,lanes,pitch,minPitch,count:lanes.length,trustedCount:distinct?lanes.length:null});
+      blocks.push({x0,x1,lanes,pitch,minPitch,count:lanes.length,trustedCount:distinct?lanes.length:null,segmentIndex:0,targetColumnIndex:unsplitTargetCol});
     }
     return blocks.sort((a,b)=>a.x0-b.x0);
   }

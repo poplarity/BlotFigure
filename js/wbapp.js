@@ -249,7 +249,7 @@
    *   totalImage  the Ponceau / Coomassie / stain-free picture (must sit in the same image group)
    *   dilution    { rowId: [fraction of the sample loaded, per lane] } for the dilution-series check
    * Nothing here changes a picture; it only says what a ratio means. */
-  const defaultQuant = () => ({ version: 4, method: 'control', controlRow: null, referenceGroups: {}, targets: null, rois: {},
+  const defaultQuant = () => ({ version: 4, method: 'control', controlRow: null, controlScope: 'shared', columnControls: {}, referenceGroups: {}, targets: null, rois: {},
     plotStyle: 'points', errorBars: 'sd', sampleUnit: 'unconfirmed', includeSaturatedInStats: false, exposureCheck: false, totalImage: null, totalPolarity: 'auto', dilution: {} });
   const newState = () => ({ step: 1, defaultLaneCount: null, blots: [], rows: [], lanes: [], range: [1, 1], hiCol: 0, levels: {}, align: {}, conditions: [], groups: [], arrows: [], brackets: [], layoutColumns: [{ id: 'main', title: '', titleSide: 'top' }], style: defaultStyle(), quant: defaultQuant() });
 
@@ -835,14 +835,344 @@
     if (b) alignAndAnalyze(b, null, true);
   };
 
-  /* ---------- analysis ---------- */
+  /* ---------- analysis & per-strip multi-divider / column routing ---------- */
+  const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
   const cleanCount = n => (n == null || n === '' ? null : Math.max(1, Math.min(60, Math.round(+n) || 1)));
-  App.blotSplitActive = b => !!(b && (b.dividerMode === 'split' || (Number.isInteger(b.dividerLane) && b.dividerLane > 0) || (Number.isFinite(b.dividerFrac) && b.dividerFrac > 0.04 && b.dividerFrac < 0.96) || (b.leftLaneCount > 0 && b.rightLaneCount > 0)));
+  const cleanColIndex = c => (Number.isInteger(+c) && +c >= 1 ? Math.min(12, Math.round(+c)) : 1);
+  App.blotGroupLegacySplitActive = b => !!(b && (b.dividerMode === 'split' || (Number.isInteger(b.dividerLane) && b.dividerLane > 0) || (Number.isFinite(b.dividerFrac) && b.dividerFrac > 0.04 && b.dividerFrac < 0.96) || (b.leftLaneCount > 0 && b.rightLaneCount > 0)));
+  App.legacyDividerFrac = function (b, pc) {
+    if (!b || !pc) return 0.5;
+    if (Number.isFinite(b.dividerFrac) && b.dividerFrac > 0.04 && b.dividerFrac < 0.96) return b.dividerFrac;
+    const orig = App.piece(b, pc.id) || pc;
+    if (orig.roles && orig.roles.length >= 3 && b.dividerLane > 0 && b.dividerLane <= orig.roles.length && (!b.leftLaneCount && !b.rightLaneCount || b.leftLaneCount + 1 + b.rightLaneCount === orig.roles.length)) {
+      const u = orig.u0 + (b.dividerLane - 1) * orig.pitch;
+      return Math.max(0.08, Math.min(0.92, u / Math.max(1, pc.w) + 0.5));
+    }
+    if (b.leftLaneCount > 0 && b.rightLaneCount > 0) {
+      return Math.max(0.08, Math.min(0.92, (b.leftLaneCount + 0.5) / (b.leftLaneCount + 1 + b.rightLaneCount)));
+    }
+    const d = b.dividerLane > 0 ? b.dividerLane : ((b.leftLaneCount || (App.S && App.S.defaultLaneCount) || 4) + 1);
+    const estTot = b.rightLaneCount ? (d + b.rightLaneCount)
+      : (orig.roles && orig.roles.length >= d + 1 ? orig.roles.length
+      : Math.max(d + 1, (b.leftLaneCount || (App.S && App.S.defaultLaneCount)) ? (b.leftLaneCount || App.S.defaultLaneCount) * 2 + 1 : Math.round(pc.w / Math.max(20, orig.pitch || 80)) || (d * 2 - 1)));
+    return Math.max(0.08, Math.min(0.92, (d - 0.5) / Math.max(3, estTot)));
+  };
+  App.effectivePieceSplit = function (b, pc) {
+    if (!pc) return { dividers: [], segments: [{ col: 1, lanes: null }], customized: false };
+    const orig = (b && App.piece(b, pc.id)) || pc;
+    const src = pc.splitCustomized || Array.isArray(pc.dividers) ? pc : orig;
+    if (src.splitCustomized || Array.isArray(src.dividers) || Number.isInteger(src.targetColumn) || src.expectedLanes) {
+      const divs = (src.dividers || [])
+        .filter(d => d && Number.isFinite(+d.frac))
+        .map((d, idx) => ({
+          id: d.id || ('md_' + idx),
+          frac: Math.round(clamp(+d.frac, 0.06, 0.94) * 1000) / 1000,
+          lane: Number.isInteger(d.lane) && d.lane > 0 ? d.lane : null,
+          spanLanes: Math.max(1, Math.min(8, Math.round(+d.spanLanes || 1))),
+          widthFrac: d.widthFrac > 0 ? Math.round(clamp(+d.widthFrac, 0.02, 0.45) * 1000) / 1000 : null,
+          pinnedFrac: d.pinnedFrac !== false
+        }))
+        .sort((a, c) => a.frac - c.frac);
+      const segs = Array.from({ length: divs.length + 1 }, (_, idx) => {
+        const s = (src.segments && src.segments[idx]) || {};
+        const defCol = divs.length === 0 ? cleanColIndex(src.targetColumn || 1) : (idx + 1);
+        return {
+          col: s.col != null ? cleanColIndex(s.col) : defCol,
+          lanes: cleanCount(s.lanes !== undefined ? s.lanes : (divs.length === 0 ? src.expectedLanes : null))
+        };
+      });
+      return { dividers: divs, segments: segs, customized: !!src.splitCustomized };
+    }
+    if (App.blotGroupLegacySplitActive(b)) {
+      const frac = App.legacyDividerFrac(b, orig);
+      return {
+        dividers: [{
+          id: 'legacy_0',
+          frac: Math.round(frac * 1000) / 1000,
+          lane: b.dividerLane || null,
+          spanLanes: 1,
+          widthFrac: null,
+          pinnedFrac: Number.isFinite(b.dividerFrac)
+        }],
+        segments: [
+          { col: 1, lanes: cleanCount(b.leftLaneCount) },
+          { col: 2, lanes: cleanCount(b.rightLaneCount) }
+        ],
+        customized: false
+      };
+    }
+    return { dividers: [], segments: [{ col: 1, lanes: null }], customized: false };
+  };
+  App.blotSplitActive = function (b) {
+    if (!b) return false;
+    if (b.pieces && b.pieces.length) {
+      if (b.pieces.some(pc => {
+        const sp = App.effectivePieceSplit(b, pc);
+        return sp.dividers.length > 0 || sp.segments.some(s => s.col > 1);
+      })) return true;
+      if (b.pieces.every(pc => pc.splitCustomized)) return false;
+    }
+    return App.blotGroupLegacySplitActive(b);
+  };
+  App.activeStep2Piece = function (b) {
+    if (!b || !b.pieces || !b.pieces.length) return null;
+    const hit = App.selPiece && b.pieces.find(p => p.id === App.selPiece);
+    return hit || b.pieces[0];
+  };
+  function mirrorLegacyFromPiece(b, pc) {
+    if (!b || !pc) return;
+    const sp = App.effectivePieceSplit(b, pc);
+    if (sp.dividers.length >= 1) {
+      const d0 = sp.dividers[0];
+      b.dividerMode = 'split';
+      b.dividerFrac = d0.pinnedFrac ? d0.frac : null;
+      b.leftLaneCount = sp.segments[0]?.lanes || null;
+      b.rightLaneCount = sp.segments[1]?.lanes || null;
+      if (d0.lane) b.dividerLane = d0.lane;
+      else {
+        const estTot = (pc.roles && pc.roles.length >= 3) ? pc.roles.length
+          : ((sp.segments[0]?.lanes && sp.segments[1]?.lanes) ? (sp.segments[0].lanes + (d0.spanLanes || 1) + sp.segments[1].lanes)
+          : Math.max(3, Math.round(pc.w / Math.max(20, pc.pitch || 80)) || 9));
+        b.dividerLane = Math.max(2, Math.min(estTot, Math.round(d0.frac * estTot + 0.5)));
+      }
+    } else if (!App.blotSplitActive(b)) {
+      b.dividerMode = 'continuous';
+      b.dividerLane = null; b.dividerFrac = null; b.leftLaneCount = null; b.rightLaneCount = null;
+    }
+  }
+  function materializeOtherPieces(b, exceptId) {
+    if (!b || !b.pieces) return;
+    b.pieces.forEach(p => {
+      if (p.id === exceptId || p.splitCustomized) return;
+      const cur = App.effectivePieceSplit(b, p);
+      p.splitCustomized = true;
+      p.dividers = JSON.parse(JSON.stringify(cur.dividers));
+      p.segments = JSON.parse(JSON.stringify(cur.segments));
+      p.targetColumn = cur.segments[0]?.col || 1;
+      p.expectedLanes = cur.dividers.length === 0 ? (cur.segments[0]?.lanes || null) : null;
+    });
+  }
+  App.setPieceSplit = function (b, pcOrId, spec, opts) {
+    if (!b) return null;
+    const pc = typeof pcOrId === 'string' ? App.piece(b, pcOrId) : pcOrId;
+    if (!pc) return null;
+    if (!opts || !opts.skipMaterializeOthers) materializeOtherPieces(b, pc.id);
+    const cur = App.effectivePieceSplit(b, pc);
+    const divsRaw = Array.isArray(spec.dividers) ? spec.dividers : cur.dividers;
+    const divs = divsRaw
+      .filter(d => d && Number.isFinite(+d.frac))
+      .map((d, idx) => ({
+        id: d.id || uid('md'),
+        frac: Math.round(clamp(+d.frac, 0.06, 0.94) * 1000) / 1000,
+        lane: Number.isInteger(d.lane) && d.lane > 0 ? d.lane : null,
+        spanLanes: Math.max(1, Math.min(8, Math.round(+d.spanLanes || 1))),
+        widthFrac: d.widthFrac > 0 ? Math.round(clamp(+d.widthFrac, 0.02, 0.45) * 1000) / 1000 : null,
+        pinnedFrac: d.pinnedFrac !== false
+      }))
+      .sort((a, c) => a.frac - c.frac);
+    // Keep minimum separation between multiple dividers on the same strip
+    for (let i = 1; i < divs.length; i++) {
+      if (divs[i].frac < divs[i - 1].frac + 0.06) divs[i].frac = Math.round(Math.min(0.94, divs[i - 1].frac + 0.06) * 1000) / 1000;
+    }
+    const segsRaw = Array.isArray(spec.segments) ? spec.segments : cur.segments;
+    const segs = Array.from({ length: divs.length + 1 }, (_, idx) => {
+      const s = segsRaw[idx] || {};
+      const fallbackCol = divs.length === 0 ? cleanColIndex(spec.targetColumn ?? s.col ?? pc.targetColumn ?? 1) : (idx + 1);
+      return {
+        col: s.col != null ? cleanColIndex(s.col) : fallbackCol,
+        lanes: cleanCount(s.lanes !== undefined ? s.lanes : (divs.length === 0 ? spec.expectedLanes : null))
+      };
+    });
+    pc.splitCustomized = true;
+    pc.dividers = divs;
+    pc.segments = segs;
+    pc.targetColumn = segs[0]?.col || 1;
+    pc.expectedLanes = divs.length === 0 ? (segs[0]?.lanes || null) : null;
+    if (!opts || !opts.skipMirror) mirrorLegacyFromPiece(b, pc);
+    return App.effectivePieceSplit(b, pc);
+  };
+  App.addPieceDivider = function (b, pcOrId, atFrac) {
+    const pc = typeof pcOrId === 'string' ? App.piece(b, pcOrId) : (pcOrId || App.activeStep2Piece(b));
+    if (!b || !pc) return null;
+    const cur = App.effectivePieceSplit(b, pc);
+    const bounds = [0, ...cur.dividers.map(d => d.frac), 1];
+    let bestSeg = 0, bestSpan = -1;
+    for (let i = 0; i < bounds.length - 1; i++) {
+      const span = bounds[i + 1] - bounds[i];
+      if (span > bestSpan) { bestSpan = span; bestSeg = i; }
+    }
+    let frac = Number.isFinite(+atFrac) ? clamp(+atFrac, 0.08, 0.92) : (bounds[bestSeg] + bounds[bestSeg + 1]) / 2;
+    if (cur.dividers.length === 0 && !Number.isFinite(+atFrac)) frac = App.legacyDividerFrac(b, pc) || 0.5;
+    if (bestSpan < 0.14 && !Number.isFinite(+atFrac)) return cur;
+    const insertIdx = cur.dividers.filter(d => d.frac < frac).length;
+    const nextDivs = cur.dividers.slice();
+    nextDivs.splice(insertIdx, 0, { id: uid('md'), frac: Math.round(frac * 1000) / 1000, lane: null, spanLanes: 1, widthFrac: null, pinnedFrac: true });
+    const maxCol = Math.max(0, ...cur.segments.map(s => s.col || 1));
+    const nextSegs = cur.segments.slice();
+    if (cur.dividers.length === 0) {
+      const baseCol = cur.segments[0]?.col || 1;
+      nextSegs.splice(0, 1, { col: baseCol, lanes: cur.segments[0]?.lanes || null }, { col: baseCol + 1, lanes: null });
+    } else {
+      const splitSeg = nextSegs[insertIdx] || { col: insertIdx + 1, lanes: null };
+      nextSegs.splice(insertIdx, 1, { col: splitSeg.col, lanes: null }, { col: maxCol + 1, lanes: null });
+      // Renumber strictly sequential default columns cleanly left-to-right if user hadn't custom-shuffled
+      const wasSequential = cur.segments.every((s, idx) => s.col === idx + 1);
+      if (wasSequential) nextSegs.forEach((s, idx) => { s.col = idx + 1; });
+    }
+    App.selPiece = pc.id;
+    return App.setPieceSplit(b, pc, { dividers: nextDivs, segments: nextSegs });
+  };
+  App.removePieceDivider = function (b, pcOrId, divIdOrIndex) {
+    const pc = typeof pcOrId === 'string' ? App.piece(b, pcOrId) : (pcOrId || App.activeStep2Piece(b));
+    if (!b || !pc) return null;
+    const cur = App.effectivePieceSplit(b, pc);
+    const idx = typeof divIdOrIndex === 'number' ? divIdOrIndex : cur.dividers.findIndex(d => d.id === divIdOrIndex);
+    if (idx < 0 || idx >= cur.dividers.length) return cur;
+    const wasSequential = cur.segments.every((s, k) => s.col === k + 1);
+    const nextDivs = cur.dividers.filter((_, k) => k !== idx);
+    const nextSegs = cur.segments.filter((_, k) => k !== idx + 1);
+    if (wasSequential) nextSegs.forEach((s, k) => { s.col = k + 1; });
+    App.selPiece = pc.id;
+    return App.setPieceSplit(b, pc, { dividers: nextDivs, segments: nextSegs });
+  };
+  // Project source strip's dividers & segment columns by true image-space lane axis onto other strips in the same group.
+  // Short already-cut strips (e.g. T-shaped top-left / top-right strips) that lie entirely inside one segment automatically
+  // receive that segment's target column without a false internal divider; unequal-length trimmed strips get exact X projection!
+  App.syncPieceSplitToAligned = function (b, sourcePcOrId) {
+    if (!b || !b.pieces || b.pieces.length < 2) return 0;
+    const src = typeof sourcePcOrId === 'string' ? App.piece(b, sourcePcOrId) : (sourcePcOrId || App.activeStep2Piece(b));
+    if (!src) return 0;
+    const srcSplit = App.effectivePieceSplit(b, src);
+    const Fsrc = pFrame(src);
+    const srcBoundsU = [-src.w / 2, ...srcSplit.dividers.map(d => (d.frac - 0.5) * src.w), src.w / 2];
+    let updated = 0;
+    b.pieces.forEach(dst => {
+      if (dst.id === src.id) {
+        App.setPieceSplit(b, src, srcSplit, { skipMaterializeOthers: true, skipMirror: true });
+        return;
+      }
+      const Fdst = pFrame(dst);
+      // Project dst's horizontal extent onto src's u-axis along src's lane direction
+      const vAtDst = WB.toFrame(Fsrc, dst.cx, dst.cy)[1];
+      const dstLeftImg = WB.toImg(Fdst, -dst.w / 2, 0), dstRightImg = WB.toImg(Fdst, dst.w / 2, 0);
+      const uDst0InSrc = WB.toFrame(Fsrc, dstLeftImg[0], dstLeftImg[1])[0];
+      const uDst1InSrc = WB.toFrame(Fsrc, dstRightImg[0], dstRightImg[1])[0];
+      const loSrc = Math.min(uDst0InSrc, uDst1InSrc), hiSrc = Math.max(uDst0InSrc, uDst1InSrc);
+      const overlap = Math.min(src.w / 2, hiSrc) - Math.max(-src.w / 2, loSrc);
+      if (overlap < Math.min(src.w, dst.w) * 0.2) return; // unrelated non-aligned strip on another part of the tray
+
+      if (srcSplit.dividers.length === 0) {
+        App.setPieceSplit(b, dst, { dividers: [], segments: [{ col: srcSplit.segments[0]?.col || 1, lanes: null }] }, { skipMaterializeOthers: true, skipMirror: true });
+        updated++;
+        return;
+      }
+
+      const projectedDivs = [];
+      const hittingOrigIndices = [];
+      srcSplit.dividers.forEach((d, idx) => {
+        const uSrc = (d.frac - 0.5) * src.w;
+        const ptOnLane = WB.toImg(Fsrc, uSrc, vAtDst);
+        const uOnDst = WB.toFrame(Fdst, ptOnLane[0], ptOnLane[1])[0];
+        const fracDst = uOnDst / Math.max(1, dst.w) + 0.5;
+        if (fracDst >= 0.08 && fracDst <= 0.92) {
+          const pxWidth = d.widthFrac > 0 ? d.widthFrac * src.w : null;
+          projectedDivs.push({
+            id: uid('md'),
+            frac: Math.round(fracDst * 1000) / 1000,
+            lane: null,
+            spanLanes: d.spanLanes || 1,
+            widthFrac: pxWidth ? Math.round(clamp(pxWidth / Math.max(1, dst.w), 0.02, 0.45) * 1000) / 1000 : null,
+            pinnedFrac: true
+          });
+          hittingOrigIndices.push(idx);
+        }
+      });
+
+      if (!projectedDivs.length) {
+        // Short strip lies entirely inside one segment of src (e.g. T-shaped cut top-left or top-right strip!)
+        const uMid = (loSrc + hiSrc) / 2;
+        let segIdx = srcSplit.segments.length - 1;
+        for (let i = 0; i < srcBoundsU.length - 1; i++) {
+          if (uMid <= srcBoundsU[i + 1]) { segIdx = i; break; }
+        }
+        const matchedSeg = srcSplit.segments[segIdx] || { col: segIdx + 1, lanes: null };
+        const srcSegW = srcBoundsU[segIdx + 1] - srcBoundsU[segIdx];
+        const sameWidth = srcSegW > 0 && Math.abs(dst.w - srcSegW) / srcSegW < 0.22;
+        App.setPieceSplit(b, dst, {
+          dividers: [],
+          segments: [{ col: matchedSeg.col, lanes: sameWidth ? matchedSeg.lanes : null }]
+        }, { skipMaterializeOthers: true, skipMirror: true });
+        updated++;
+      } else {
+        const dstBoundsFrac = [0, ...projectedDivs.map(d => d.frac), 1];
+        const nextSegs = [];
+        for (let k = 0; k < projectedDivs.length + 1; k++) {
+          const origSegIdx = k === 0 ? hittingOrigIndices[0] : (hittingOrigIndices[k - 1] + 1);
+          const origSeg = srcSplit.segments[origSegIdx] || { col: origSegIdx + 1, lanes: null };
+          const origSegW = srcBoundsU[origSegIdx + 1] - srcBoundsU[origSegIdx];
+          const dstSegW = (dstBoundsFrac[k + 1] - dstBoundsFrac[k]) * dst.w;
+          const sameWidth = origSegW > 0 && Math.abs(dstSegW - origSegW) / origSegW < 0.22;
+          nextSegs.push({ col: origSeg.col, lanes: sameWidth ? origSeg.lanes : null });
+        }
+        App.setPieceSplit(b, dst, { dividers: projectedDivs, segments: nextSegs }, { skipMaterializeOthers: true, skipMirror: true });
+        updated++;
+      }
+    });
+    mirrorLegacyFromPiece(b, src);
+    return updated;
+  };
+  // Automatically group horizontally non-overlapping cut short strips into columns 1..K from left to right
+  App.hasSideBySidePieces = function (b) {
+    const pcs = (b && b.pieces) || [];
+    for (let i = 0; i < pcs.length; i++) for (let j = i + 1; j < pcs.length; j++) if (sideBySide(pcs[i], pcs[j])) return true;
+    return false;
+  };
+  App.autoAssignSideBySidePieces = function (b) {
+    const pcs = (b && b.pieces) || [];
+    if (pcs.length < 2) return 0;
+    const unsplit = pcs.filter(pc => App.effectivePieceSplit(b, pc).dividers.length === 0);
+    if (unsplit.length < 2) return 0;
+    const sorted = unsplit.slice().sort((a, c) => xRange(a)[0] - xRange(c)[0]);
+    const clusters = [];
+    sorted.forEach(pc => {
+      const r = xRange(pc);
+      const hit = clusters.find(cl => {
+        const ov = Math.min(cl.x1, r[1]) - Math.max(cl.x0, r[0]);
+        return ov >= 0.25 * Math.min(cl.x1 - cl.x0, r[1] - r[0]);
+      });
+      if (hit) {
+        hit.pcs.push(pc);
+        hit.x0 = Math.min(hit.x0, r[0]);
+        hit.x1 = Math.max(hit.x1, r[1]);
+      } else {
+        clusters.push({ x0: r[0], x1: r[1], pcs: [pc] });
+      }
+    });
+    if (clusters.length < 2) return 0;
+    clusters.sort((a, c) => a.x0 - c.x0);
+    let changed = 0;
+    clusters.forEach((cl, idx) => {
+      const col = idx + 1;
+      cl.pcs.forEach(pc => {
+        const cur = App.effectivePieceSplit(b, pc);
+        App.setPieceSplit(b, pc, { dividers: [], segments: [{ col, lanes: cur.segments[0]?.lanes || null }] }, { skipMirror: true });
+        changed++;
+      });
+    });
+    return changed;
+  };
   App.setBlotSplit = function (b, patch) {
     if (!b || !patch) return;
     if (patch.mode === 'continuous') {
       b.dividerMode = 'continuous';
       b.dividerLane = null; b.dividerFrac = null; b.leftLaneCount = null; b.rightLaneCount = null;
+      (b.pieces || []).forEach(pc => {
+        delete pc.splitCustomized;
+        delete pc.dividers;
+        delete pc.segments;
+        delete pc.targetColumn;
+        delete pc.expectedLanes;
+      });
       return;
     }
     if (patch.mode === 'split') b.dividerMode = 'split';
@@ -864,7 +1194,56 @@
     if (b.dividerMode === 'split' && !b.dividerLane && !b.leftLaneCount && !b.rightLaneCount && b.dividerFrac == null) {
       b.dividerFrac = 0.5;
     }
+    // If strips exist, apply to the active strip (or initialize widest strip + project onto aligned strips when first switching to split)
+    const pcs = b.pieces || [];
+    if (pcs.length) {
+      const anyCustom = pcs.some(p => p.splitCustomized);
+      const activePc = (patch.pieceId && App.piece(b, patch.pieceId)) || App.activeStep2Piece(b);
+      if (!anyCustom && patch.mode === 'split' && !patch.pieceOnly) {
+        // Pick widest strip as projection anchor so T-shaped membranes split the full-width strip and auto-column the short cut strips!
+        const widest = pcs.slice().sort((a, c) => c.w - a.w)[0];
+        const frac = App.legacyDividerFrac(b, widest);
+        App.setPieceSplit(b, widest, {
+          dividers: [{ id: uid('md'), frac, lane: b.dividerLane || null, spanLanes: 1, widthFrac: null, pinnedFrac: Number.isFinite(b.dividerFrac) }],
+          segments: [{ col: 1, lanes: b.leftLaneCount || null }, { col: 2, lanes: b.rightLaneCount || null }]
+        }, { skipMaterializeOthers: true, skipMirror: true });
+        if (pcs.length > 1) App.syncPieceSplitToAligned(b, widest);
+        App.selPiece = widest.id;
+      } else if (activePc) {
+        const cur = App.effectivePieceSplit(b, activePc);
+        if (cur.dividers.length <= 1) {
+          const frac = Number.isFinite(b.dividerFrac) ? b.dividerFrac : App.legacyDividerFrac(b, activePc);
+          const span = cur.dividers[0]?.spanLanes || 1;
+          const widthFrac = cur.dividers[0]?.widthFrac || null;
+          App.setPieceSplit(b, activePc, {
+            dividers: [{ id: cur.dividers[0]?.id || uid('md'), frac, lane: b.dividerLane || null, spanLanes: span, widthFrac, pinnedFrac: Number.isFinite(b.dividerFrac) }],
+            segments: [{ col: cur.segments[0]?.col || 1, lanes: b.leftLaneCount || null }, { col: cur.segments[1]?.col || 2, lanes: b.rightLaneCount || null }]
+          }, { skipMirror: true });
+          // If all strips were still uncustomized or uniform full-width strips and patch wasn't pieceOnly, sync aligned full-width strips when typing in legacy inputs
+          if (!patch.pieceOnly && pcs.length > 1 && pcs.every(p => Math.abs(p.w - activePc.w) / Math.max(1, activePc.w) < 0.15)) {
+            App.syncPieceSplitToAligned(b, activePc);
+          }
+        }
+      }
+    }
   };
+  function carryPieceSplitMeta(oldPc, newPc) {
+    if (!oldPc || !newPc) return;
+    if (!oldPc.splitCustomized && !Array.isArray(oldPc.dividers) && !oldPc.targetColumn && !oldPc.expectedLanes) return;
+    newPc.splitCustomized = !!oldPc.splitCustomized;
+    if (oldPc.targetColumn) newPc.targetColumn = oldPc.targetColumn;
+    if (oldPc.expectedLanes) newPc.expectedLanes = oldPc.expectedLanes;
+    if (Array.isArray(oldPc.segments)) newPc.segments = JSON.parse(JSON.stringify(oldPc.segments));
+    if (Array.isArray(oldPc.dividers)) {
+      newPc.dividers = oldPc.dividers.map(d => {
+        const uOld = (d.frac - 0.5) * oldPc.w;
+        const mapped = carry(oldPc, newPc, uOld, 0);
+        const fracNew = Math.round(clamp(mapped.u / Math.max(1, newPc.w) + 0.5, 0.06, 0.94) * 1000) / 1000;
+        const widthFrac = d.widthFrac > 0 ? Math.round(clamp((d.widthFrac * oldPc.w) / Math.max(1, newPc.w), 0.02, 0.45) * 1000) / 1000 : null;
+        return { ...d, frac: fracNew, widthFrac };
+      }).sort((a, c) => a.frac - c.frac);
+    }
+  }
   App.analyze = function (blot) {
     const ch = App.chemiOf(blot);
     if (blot.marker && (!blot.images.includes(blot.marker) || (App.images.get(blot.marker) || {}).kind !== 'marker')) blot.marker = null;
@@ -876,8 +1255,20 @@
     const splitOn = App.blotSplitActive(blot);
     const leftCount = splitOn ? ((blot.boxesReady && blot.leftLaneCountAtDetection !== undefined ? blot.leftLaneCountAtDetection : blot.leftLaneCount) || null) : null;
     const rightCount = splitOn ? ((blot.boxesReady && blot.rightLaneCountAtDetection !== undefined ? blot.rightLaneCountAtDetection : blot.rightLaneCount) || null) : null;
+    const old = blot.pieces || [];
+    let pieceSplits = null;
+    if (old.length) {
+      const refStrips = blot.userStrips || old;
+      pieceSplits = refStrips.map(ref => {
+        const matched = old.find(p => p.id === ref.id) || old.find(p => Math.hypot(p.cx - ref.cx, p.cy - ref.cy) < 40 && Math.abs(p.w - ref.w) < 60);
+        if (!matched) return null;
+        const tempPc = { ...matched, cx: ref.cx, cy: ref.cy, angle: ref.angle, w: ref.w, h: ref.h };
+        if (matched !== tempPc && Array.isArray(matched.dividers)) carryPieceSplitMeta(matched, tempPc);
+        return App.effectivePieceSplit(blot, tempPc);
+      });
+    }
     const A = WB.analyzeSession(ch.map(r => ({ id: r.id, img: r.img, exposure: r.exposure, cs: r.cs })), mk && { id: mk.id, img: (mk.raw || mk).img, T: al ? { a: al.a, tx: al.tx, ty: al.ty } : null, pieces: mPcs },
-      { noCalib: true, autoMarkerLanes: false, dividerLane: splitOn ? (blot.dividerLane || null) : null, dividerFrac: splitOn ? (blot.dividerFrac ?? null) : null, leftLaneCount: leftCount, rightLaneCount: rightCount, laneCount: (blot.boxesReady ? blot.laneCountAtDetection : App.S.defaultLaneCount) || null, outlinesOnly: App.S.step < 3 && !App.S.rows.some(r => r.blot === blot.id), noChemiCheck: !!App.devNoChemi, strips: blot.userStrips || null });
+      { noCalib: true, autoMarkerLanes: false, pieceSplits, dividerLane: splitOn ? (blot.dividerLane || null) : null, dividerFrac: splitOn ? (blot.dividerFrac ?? null) : null, leftLaneCount: leftCount, rightLaneCount: rightCount, laneCount: (blot.boxesReady ? blot.laneCountAtDetection : App.S.defaultLaneCount) || null, outlinesOnly: App.S.step < 3 && !App.S.rows.some(r => r.blot === blot.id), noChemiCheck: !!App.devNoChemi, strips: blot.userStrips || null });
     blot.laneCountAtDetection=(blot.boxesReady ? blot.laneCountAtDetection : App.S.defaultLaneCount)||null;
     blot.leftLaneCountAtDetection = leftCount;
     blot.rightLaneCountAtDetection = rightCount;
@@ -887,7 +1278,6 @@
     App.analysis[blot.id] = A;
     // pieces, in analysis order; a piece found again at the same place (each old piece once, nearest first)
     // keeps its id and the marker bands set by hand, moved along with it
-    const old = blot.pieces || [];
     const fresh = A.pieces.map(p => Object.assign({ id: uid('p'), marks: null }, JSON.parse(JSON.stringify(p))));
     const pairs = [];
     // pieces set by hand are themselves, in order (ids from the user's list); found ones: the old piece at the
@@ -899,6 +1289,7 @@
       if (taken.has(n) || taken.has(o)) return;
       taken.add(n); taken.add(o);
       n.id = o.id; n.marks = o.marks ? o.marks.map(m => Object.assign({}, m, carry(o, n, m.u, m.v))) : null;
+      carryPieceSplitMeta(o, n);
     });
     blot.pieces = fresh;
     letterPieces(blot);
@@ -925,10 +1316,12 @@
     const weak = r => { const best = r.expo[r.choice]; return r.weakCandidate || !best || best.snr < 6; };
     return A.rows.map(r => {
       const isWeak = weak(r);
-      const row = { id: uid('r'), blot: blot.id, name: '', img: A.chemiIds[r.choice], auto: true, hidden: false, weak: isWeak, partialBlock:!!r.partialBlock, dividerSide: r.dividerSide || null, segs: [], above: r.above, below: r.below };
+      const targetCol = Number.isInteger(r.targetColumnIndex) && r.targetColumnIndex >= 1 ? r.targetColumnIndex : (r.dividerSide === 'right' ? 2 : 1);
+      const segIdx = Number.isInteger(r.segmentIndex) ? r.segmentIndex : 0;
+      const row = { id: uid('r'), blot: blot.id, name: '', img: A.chemiIds[r.choice], auto: true, hidden: false, weak: isWeak, partialBlock:!!r.partialBlock, dividerSide: r.dividerSide || null, segmentIndex: segIdx, targetColumnIndex: targetCol, segs: [], above: r.above, below: r.below };
       r.segs.forEach(s => {
         const pc = pcs[s.region], lat = latticeLanes(pc, -Infinity, Infinity);
-        const sg = { piece: pc.id, vc: s.vc, b0: s.b0, b1: s.b1, lanes: lat.lanes, c0: lat.c0, p: lat.p, x0: s.x0 ?? -pc.w / 2, x1: s.x1 ?? pc.w / 2, dividerSide: s.dividerSide || r.dividerSide || null };
+        const sg = { piece: pc.id, vc: s.vc, b0: s.b0, b1: s.b1, lanes: lat.lanes, c0: lat.c0, p: lat.p, x0: s.x0 ?? -pc.w / 2, x1: s.x1 ?? pc.w / 2, dividerSide: s.dividerSide || r.dividerSide || null, segmentIndex: s.segmentIndex ?? segIdx, targetColumnIndex: s.targetColumnIndex || targetCol };
         // a piece without lanes of its own in the analysis: read them from the row's box
         if(s.signalLanes){sg.lanes=s.signalLanes.map(u=>({u,r:'s'}));sg.c0=1;sg.laneCount=s.laneCount;sg.p=s.signalPitch;sg.countOrigin=s.countOrigin||'image';sg.detectedLaneCount=s.detectedLaneCount??s.signalLanes.length;sg.expectedLaneCount=s.expectedLaneCount||null;}
         else if(!sg.lanes.length&&App.S.defaultLaneCount){sg.c0=1;sg.laneCount=App.S.defaultLaneCount;sg.countOrigin='reference';App.redetectBox(row,sg);}
@@ -955,33 +1348,50 @@
     if ((c.groups || []).length) return false;
     return true;
   }
+  App.ensureLayoutColumnCount = function (count) {
+    while (App.layoutColumns().length < count) App.addColumn();
+    return App.layoutColumns();
+  };
   App.autoAssignSplitColumns = function (blot, freshRows) {
-    if (!blot || !Array.isArray(freshRows)) return false;
-    const hasLeft = freshRows.some(r => r.dividerSide === 'left');
-    const hasRight = freshRows.some(r => r.dividerSide === 'right');
-    if (!hasLeft || !hasRight) {
-      if (blot.splitRightColumn && isBlankLayoutColumn(blot.splitRightColumn)) {
-        App.removeColumn(blot.splitRightColumn);
-        delete blot.splitRightColumn;
-      }
+    if (!blot || !Array.isArray(freshRows) || !freshRows.length) return false;
+    const colOfRow = r => Number.isInteger(r.targetColumnIndex) && r.targetColumnIndex >= 1 ? r.targetColumnIndex : (r.dividerSide === 'right' ? 2 : 1);
+    const maxCol = Math.max(1, ...freshRows.map(colOfRow));
+    if (maxCol < 2) {
+      freshRows.forEach(r => { r.column = 'main'; });
+      const owned = Array.isArray(blot.autoSplitColumns) ? blot.autoSplitColumns.slice() : (blot.splitRightColumn ? [blot.splitRightColumn] : []);
+      owned.forEach(colId => {
+        if (isBlankLayoutColumn(colId)) App.removeColumn(colId);
+      });
+      delete blot.splitRightColumn;
+      delete blot.autoSplitColumns;
       return false;
     }
     const prevActive = App.activeColumn || 'main';
-    const cols = App.layoutColumns();
-    let rightColId = blot.splitRightColumn && cols.some(c => c.id === blot.splitRightColumn && c.id !== 'main')
-      ? blot.splitRightColumn : null;
-    if (!rightColId) {
-      const reusable = cols.find(c => c.id !== 'main' && App.rowsInColumn(c.id).every(r => r.blot === blot.id));
-      rightColId = reusable ? reusable.id : App.addColumn().id;
-    }
-    blot.splitRightColumn = rightColId;
+    // Check if any OTHER blot has rows in column 2..maxCol:
+    // - If another blot also explicitly routed rows via targetColumnIndex >= 2 (multi-view merge!), share positional columns 1..maxCol!
+    // - If another blot manually placed unsplit rows in an existing extra column while this blot is doing a legacy 2-col split without shared intent, reuse positional columns if empty/matching or append cleanly.
+    const cols = App.ensureLayoutColumnCount(maxCol);
+    const touched = new Set();
+    const assignedExtra = [];
     freshRows.forEach(r => {
-      r.column = r.dividerSide === 'right' ? rightColId : 'main';
+      const idx = Math.max(1, Math.min(cols.length, colOfRow(r))) - 1;
+      const colId = cols[idx].id;
+      r.column = colId;
+      touched.add(colId);
+      if (colId !== 'main' && !assignedExtra.includes(colId)) assignedExtra.push(colId);
     });
+    // Clean up any stale auto-created columns from a previous wider split (e.g. 3 cols -> 2 cols)
+    const prevOwned = Array.isArray(blot.autoSplitColumns) ? blot.autoSplitColumns : (blot.splitRightColumn ? [blot.splitRightColumn] : []);
+    prevOwned.forEach(colId => {
+      if (!assignedExtra.includes(colId) && isBlankLayoutColumn(colId)) App.removeColumn(colId);
+    });
+    blot.autoSplitColumns = assignedExtra;
+    blot.splitRightColumn = assignedExtra[0] || null;
     App.S.style.alignColumnRows = true;
     App.activeColumn = App.layoutColumns().some(c => c.id === prevActive) ? prevActive : 'main';
-    App.fitLanes(true, 'main');
-    App.fitLanes(true, rightColId);
+    touched.forEach(colId => {
+      if (App.layoutColumns().some(c => c.id === colId)) App.fitLanes(true, colId);
+    });
     return true;
   };
   App.reanalyze = function (blot, opt) {
@@ -1797,6 +2207,70 @@
     [row, ...rest].forEach(App.fitRowHeight);
     return [row, ...rest];
   };
+  // Step 3 post-hoc single-row split: split one multi-lane protein box (e.g. uncut full-width GAPDH) at specified
+  // internal marker/excluded lane(s) (or its already-omitted internal cut fragments) into separate rows routed to columns 1..K!
+  App.splitRowToColumns = function (row, markerLanesOneBased, targetColumnIndices) {
+    if (!row || !row.segs || !row.segs.length) return [];
+    if (Array.isArray(markerLanesOneBased) && markerLanesOneBased.length && row.segs.length === 1) {
+      const sg0 = row.segs[0];
+      let marked = 0;
+      markerLanesOneBased.forEach(idx1 => {
+        const idx = Math.round(+idx1) - 1;
+        if (idx > 0 && idx < sg0.lanes.length - 1) {
+          sg0.lanes[idx].r = 'm';
+          marked++;
+        }
+      });
+      if (!marked) return [];
+      App.splitExcluded(row);
+    }
+    if (row.segs.length < 2) return [];
+    const orderedSegs = row.segs.slice().sort((a, c) => (a.x0 ?? 0) - (c.x0 ?? 0));
+    const K = orderedSegs.length;
+    const desiredCols = orderedSegs.map((_, idx) => {
+      const c = Array.isArray(targetColumnIndices) && Number.isInteger(targetColumnIndices[idx]) ? targetColumnIndices[idx] : (idx + 1);
+      return cleanColIndex(c);
+    });
+    const maxCol = Math.max(1, ...desiredCols);
+    const cols = App.ensureLayoutColumnCount(maxCol);
+    const current = App.rowLevels(row), level = { black: current.black, white: current.white };
+    const cloneSeg = sg => {
+      const copy = JSON.parse(JSON.stringify(sg));
+      copy.id = sg.id || uid('b');
+      delete copy.cut;
+      copy.lanes = (copy.lanes || []).filter(l => l.r === 's').map(l => ({ u: l.u, r: 's' }));
+      copy.c0 = 1;
+      copy.laneCount = copy.lanes.length;
+      App.snapBox(copy);
+      return copy;
+    };
+    const seg0 = cloneSeg(orderedSegs[0]);
+    row.segs = [seg0];
+    row.lv = { ...level };
+    row.auto = false;
+    row.column = cols[desiredCols[0] - 1].id;
+    const rest = orderedSegs.slice(1).map((sg, idx) => {
+      const copySeg = cloneSeg(sg);
+      copySeg.id = uid('b');
+      const r = {
+        ...JSON.parse(JSON.stringify(row)),
+        id: uid('r'),
+        column: cols[desiredCols[idx + 1] - 1].id,
+        segs: [copySeg],
+        lv: { ...level },
+        auto: false
+      };
+      return r;
+    });
+    const at = App.S.rows.indexOf(row);
+    App.S.rows.splice(at + 1, 0, ...rest);
+    const allNew = [row, ...rest];
+    allNew.forEach(App.fitRowHeight);
+    App.S.style.alignColumnRows = true;
+    const touched = new Set(allNew.map(r => r.column));
+    touched.forEach(colId => App.fitLanes(true, colId));
+    return allNew;
+  };
   App.unbindAll = () => App.boundRows().forEach(App.splitRow);
 
   /* ---------- marker bands set by hand ---------- */
@@ -2008,8 +2482,13 @@
     const legacyControls = q.version !== 3 && q.controls && typeof q.controls === 'object'
       ? [...new Set(Object.values(q.controls).flatMap(choices => choices && typeof choices === 'object' ? Object.values(choices).filter(Boolean) : []))] : [];
     const controlRow = q.controlSource === 'suggested' || legacyControls.length > 1 ? null : (legacyControls[0] || q.controlRow || null);
+    const controlScope = q.controlScope === 'per-column' ? 'per-column' : 'shared';
+    const rawColCtrls = q.columnControls && typeof q.columnControls === 'object' && !Array.isArray(q.columnControls) ? q.columnControls : {};
+    const columnControls = Object.fromEntries(Object.entries(rawColCtrls).filter(([k, v]) => k && typeof v === 'string' && v));
+    const hasPerCol = controlScope === 'per-column' && Object.keys(columnControls).length > 0;
     return {
-      version: 4, method, controlRow, controlSource: controlRow ? 'chosen' : 'none',
+      version: 4, method, controlRow, controlScope, columnControls,
+      controlSource: (controlRow || hasPerCol) ? 'chosen' : 'none',
       rois: q.rois && typeof q.rois === 'object' && !Array.isArray(q.rois) ? q.rois : {},
       roiMigration: q.roiMigration === true || q.version > 0 && q.version < 4,
       suggestedControl: App.suggestControl(),
@@ -2039,6 +2518,14 @@
   };
   App.quantGroupKey = group => JSON.stringify([Math.min(group.from, group.to), Math.max(group.from, group.to), group.text || '']);
   App.quantControl = () => App.quantSettings().controlRow;
+  App.quantControlForColumn = function (columnId) {
+    const qs = App.quantSettings();
+    if (qs.method !== 'control') return null;
+    if (qs.controlScope === 'per-column' && App.layoutColumns().length > 1) {
+      return qs.columnControls[columnId] || null;
+    }
+    return qs.controlRow || null;
+  };
   App.quantSignature = function () {
     return JSON.stringify(App.layoutColumns().map(column => {
       const geometry = App.columns(column.id);
@@ -2129,7 +2616,9 @@
   App.quantBlock = function (columnId, measurements) {
     const measured = measurements ? measurements.get(columnId) : quantMeasurements(columnId);
     const st = App.columnData(columnId), C = measured.geometry, fl = C.vis, rows = measured.rows;
-    const qs = App.quantSettings(), warn = [], chosen = qs.method === 'control' ? qs.controlRow : null;
+    const qs = App.quantSettings(), warn = [], chosen = App.quantControlForColumn(columnId);
+    const perColActive = qs.method === 'control' && qs.controlScope === 'per-column' && App.layoutColumns().length > 1;
+    const allChosenSet = new Set(!perColActive ? (chosen ? [chosen] : []) : Object.values(qs.columnControls).filter(Boolean));
     if (qs.roiMigration && rows.some(entry => entry.roi.mode === 'fixed' && !entry.roi.reviewed)) warn.push({ code: 'roi-method-updated' });
     const controlRow = App.row(chosen), controlColumn = controlRow ? App.rowColumn(controlRow) : null;
     const controlMeasurements = controlColumn === columnId ? measured : controlColumn
@@ -2165,7 +2654,7 @@
     const overlapping = membership.some(count => count > 1);
     rows.forEach(x => {
       x.control = ctrl ? ctrl.row.id : null;
-      x.isControl = !!ctrl && ctrl.row.id === x.row.id;
+      x.isControl = (!!ctrl && ctrl.row.id === x.row.id) || (perColActive && allChosenSet.has(x.row.id));
       x.target = !x.isControl && (qs.targets == null || qs.targets.includes(x.row.id));
       const controlValues = fl.map(lane => {
         const index = controlMeasurements ? controlMeasurements.geometry.vis.indexOf(lane) : -1;

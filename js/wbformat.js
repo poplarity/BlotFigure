@@ -12,7 +12,7 @@
   const italicLabel=document.createElement('label');italicLabel.innerHTML='<span data-en="Italic lane names">泳道名统一斜体</span><input type="checkbox" id="laneItalic">';fontMenu.append(italicLabel);
   $('laneItalic').onchange=e=>{if(App.S){App.S.style.laneItalic=e.target.checked;App.commit();}};
   const fontButton=document.createElement('button');fontButton.id='figureFontButton';fontButton.className='btn sm ghost';fontButton.dataset.en='Font / sizes ▾';fontButton.textContent=L('字体与字号 ▾','Font / sizes ▾');toolbar.prepend(fontButton);
-  const unifyFigButton=document.createElement('button');unifyFigButton.id='btnUnifyHeightFig';unifyFigButton.type='button';unifyFigButton.className='btn sm ghost';unifyFigButton.dataset.en='Uniform height';unifyFigButton.textContent=L('统一框高','Uniform height');toolbar.append(unifyFigButton);
+  const unifyFigButton=document.createElement('button');unifyFigButton.id='btnUnifyHeightFig';unifyFigButton.type='button';unifyFigButton.className='btn sm ghost';unifyFigButton.dataset.zh='统一框高';unifyFigButton.dataset.en='Uniform height';unifyFigButton.textContent=L('统一框高','Uniform height');toolbar.append(unifyFigButton);
   unifyFigButton.onclick=e=>{e.stopPropagation();G.UI?.openUnifyHeightPopover?.(unifyFigButton,App.layoutColumns().length>1?'column':'all');};
   function placeFonts(){const r=fontButton.getBoundingClientRect();fontMenu.style.left=Math.max(6,Math.min(r.left,innerWidth-fontMenu.offsetWidth-6))+'px';fontMenu.style.top=Math.max(6,Math.min(r.bottom+5,innerHeight-fontMenu.offsetHeight-6))+'px';}
   fontButton.onclick=async()=>{await G.UI.flushPending();fontMenu.classList.toggle('hidden');if(!fontMenu.classList.contains('hidden'))placeFonts();};

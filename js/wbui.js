@@ -515,9 +515,42 @@
     const dep = $('qDep');
     let html = '';
     if (s.method === 'control') {
-      html = `<div class="qrow"><label for="qControl">${L('统一内参', 'Figure control')}</label><select id="qControl"><option value="">${L('（未指定）', '(not chosen)')}</option>`
-        + flat.map(({ x, b }) => `<option value="${esc(x.row.id)}"${x.row.id === s.controlRow ? ' selected' : ''}>${esc(qNm(x.row))}${blocks.length > 1 ? ' · ' + esc(b.column.title || b.id) : ''}${App.isLoading(x.row) ? L('（建议）', ' (suggested)') : ''}</option>`).join('')
-        + `</select></div><p class="hint">${L('应用于当前成图的所有目标，按成图泳道编号逐道相除。请确认目标与内参同编号泳道对应同一样本；图片组不限制内参选择。', 'Applies to all targets in this figure, paired by figure-lane number. Confirm matching lanes represent the same samples; image groups do not restrict the control choice.')}</p>`;
+      const multiCols = blocks.length > 1;
+      const perCol = multiCols && s.controlScope === 'per-column';
+      const colsWithLoading = multiCols ? blocks.filter(b => b.rows.some(x => App.isLoading(x.row))) : [];
+      const colLabelOf = (b, idx) => (b.column && b.column.title && b.column.title.trim()) || L(`第 ${idx + 1} 列`, `Column ${idx + 1}`);
+      if (multiCols) {
+        html += `<div class="q-ctrl-scope" role="radiogroup" aria-label="${esc(L('内参配对范围', 'Control pairing scope'))}">`
+          + `<button type="button" id="qCtrlScopeShared" class="${!perCol ? 'on' : ''}" aria-checked="${!perCol}">${L('全图共用一行内参', 'One shared control')}</button>`
+          + `<button type="button" id="qCtrlScopePerCol" class="${perCol ? 'on' : ''}" aria-checked="${perCol}">${L('各排版列分别选内参', 'Per layout column')}</button>`
+          + `</div>`;
+        if (colsWithLoading.length >= 2) {
+          const alreadyMatched = perCol && colsWithLoading.every(b => s.columnControls[b.id] === b.rows.find(x => App.isLoading(x.row))?.row.id);
+          if (!alreadyMatched) {
+            html += `<button type="button" class="btn sm ghost" id="qAutoMatchColControls" style="margin-bottom:6px;width:100%">${L('⇄ 一键按各列各自的内参配对', "⇄ Match each column's loading control")}</button>`;
+          }
+        }
+      }
+      if (perCol) {
+        html += `<div class="q-col-ctrls">` + blocks.map((b, idx) => {
+          const curCtrl = s.columnControls[b.id] || '';
+          const ownOpts = b.rows.map(x => `<option value="${esc(x.row.id)}"${x.row.id === curCtrl ? ' selected' : ''}>${esc(qNm(x.row))}${App.isLoading(x.row) ? L('（建议）', ' (suggested)') : ''}</option>`).join('');
+          const otherOpts = flat.filter(o => o.b.id !== b.id).map(({ x, b: ob }) => {
+            const oIdx = blocks.indexOf(ob);
+            return `<option value="${esc(x.row.id)}"${x.row.id === curCtrl ? ' selected' : ''}>${esc(qNm(x.row))} · ${esc(colLabelOf(ob, oIdx))}</option>`;
+          }).join('');
+          return `<div class="qrow"><label for="qColCtrl_${idx}">${esc(colLabelOf(b, idx))}</label>`
+            + `<select id="qColCtrl_${idx}" data-col-control="${esc(b.id)}"><option value="">${L('（未指定）', '(not chosen)')}</option>`
+            + `<optgroup label="${esc(L('本列蛋白', 'This column'))}">${ownOpts}</optgroup>`
+            + (otherOpts ? `<optgroup label="${esc(L('跨列共用其他列蛋白', 'Share from other columns'))}">${otherOpts}</optgroup>` : '')
+            + `</select></div>`;
+        }).join('') + `</div>`
+          + `<p class="hint">${L('各排版列分别除以该列所选的内参（如通长 GAPDH 拆入左右两列时，左列配左半 GAPDH、右列配右半 GAPDH，互不串道）。', 'Each layout column divides by its own selected loading control (e.g. left column paired with left GAPDH and right column with right GAPDH).')}</p>`;
+      } else {
+        html += `<div class="qrow"><label for="qControl">${L('统一内参', 'Figure control')}</label><select id="qControl"><option value="">${L('（未指定）', '(not chosen)')}</option>`
+          + flat.map(({ x, b }) => `<option value="${esc(x.row.id)}"${x.row.id === s.controlRow ? ' selected' : ''}>${esc(qNm(x.row))}${blocks.length > 1 ? ' · ' + esc(b.column.title || b.id) : ''}${App.isLoading(x.row) ? L('（建议）', ' (suggested)') : ''}</option>`).join('')
+          + `</select></div><p class="hint">${L('应用于当前成图的所有目标，按成图泳道编号逐道相除。请确认目标与内参同编号泳道对应同一样本；图片组不限制内参选择。', 'Applies to all targets in this figure, paired by figure-lane number. Confirm matching lanes represent the same samples; image groups do not restrict the control choice.')}</p>`;
+      }
     } else if (s.method === 'total') {
       const seen = new Set(), opts = [];
       App.S.blots.forEach(b => (b.images || []).forEach(id => {
@@ -535,11 +568,46 @@
     dep.classList.toggle('hidden', !html);
     dep.innerHTML = html;
     if (s.method === 'control') {
-      $('qControl').onchange = event => {
+      if ($('qControl')) $('qControl').onchange = event => {
         App.setQuant({ controlRow: event.target.value || null });
         if (qState.row === event.target.value) qState.row = null;
         qRender();
       };
+      if ($('qCtrlScopeShared')) $('qCtrlScopeShared').onclick = () => {
+        if (s.controlScope !== 'shared') {
+          const fallback = s.controlRow || Object.values(s.columnControls).find(Boolean) || null;
+          App.setQuant({ controlScope: 'shared', controlRow: fallback });
+          qRender();
+        }
+      };
+      if ($('qCtrlScopePerCol')) $('qCtrlScopePerCol').onclick = () => {
+        if (s.controlScope !== 'per-column') {
+          const nextMap = { ...s.columnControls };
+          if (!Object.keys(nextMap).length && s.controlRow && App.row(s.controlRow)) {
+            nextMap[App.rowColumn(App.row(s.controlRow))] = s.controlRow;
+          }
+          App.setQuant({ controlScope: 'per-column', columnControls: nextMap });
+          qRender();
+        }
+      };
+      if ($('qAutoMatchColControls')) $('qAutoMatchColControls').onclick = () => {
+        const nextMap = { ...s.columnControls };
+        blocks.forEach(b => {
+          const hit = b.rows.find(x => App.isLoading(x.row));
+          if (hit) nextMap[b.id] = hit.row.id;
+        });
+        App.setQuant({ controlScope: 'per-column', columnControls: nextMap });
+        qRender();
+      };
+      dep.querySelectorAll('[data-col-control]').forEach(sel => sel.onchange = event => {
+        const colId = sel.dataset.colControl;
+        const nextMap = { ...App.quantSettings().columnControls };
+        if (event.target.value) nextMap[colId] = event.target.value;
+        else delete nextMap[colId];
+        App.setQuant({ controlScope: 'per-column', columnControls: nextMap });
+        if (qState.row === event.target.value) qState.row = null;
+        qRender();
+      });
     }
     if (s.method === 'total') {
       const sel = $('qTotal');
@@ -1148,39 +1216,209 @@
     $('applyDefaultLanes').disabled=!(+draft>0)||!S().rows.length;
     $('defaultLanesHint').textContent=n?L(`自动识别参考 ${n} 道，清晰区域保留各自数量；新手动框以此起步。仅点击「统一已有框」才强制统一。`,`Detection uses ${n} as a reference; clear regions keep their own counts. New manual boxes start with it. Only Apply count forces existing boxes to match.`):L('留空自动计数；填写后，新加的框按此数量定位。','Leave blank for automatic counting; set a count for newly added boxes.');
   }
+  function pieceBadgeSummary(b, pc) {
+    const sp = App.effectivePieceSplit(b, pc);
+    if (!sp.dividers.length) return L(`列${sp.segments[0]?.col || 1}`, `Col ${sp.segments[0]?.col || 1}`);
+    return sp.segments.map((s, idx) => {
+      const c = L(`列${s.col}`, `C${s.col}`);
+      const m = idx < sp.dividers.length ? (sp.dividers[idx].spanLanes > 1 ? `|M(${sp.dividers[idx].spanLanes})|` : '|M|') : '';
+      return c + m;
+    }).join('');
+  }
   function dividerSummaryText(b) {
     if (!b || !App.blotSplitActive(b)) return '';
-    const lc = b.leftLaneCount, rc = b.rightLaneCount, dl = b.dividerLane;
+    const pc = App.activeStep2Piece(b);
+    const sp = pc ? App.effectivePieceSplit(b, pc) : null;
+    if (sp && sp.dividers.length >= 2) {
+      const K = sp.dividers.length;
+      const cols = [...new Set(sp.segments.map(s => s.col))];
+      return L(
+        `膜条 ${pc.letter || ''} 设有 ${K} 处 Marker 分隔，拆成 ${K + 1} 段并自动分入 ${cols.length} 个排版列（可在膜图上分别拖动 M1..M${K} 或调整跳过道数）。`,
+        `Strip ${pc.letter || ''} has ${K} Marker dividers, splitting into ${K + 1} segments across ${cols.length} figure columns (drag M1..M${K} on the strip or adjust skipped lanes).`
+      );
+    }
+    if (sp && sp.dividers.length === 0) {
+      const col = sp.segments[0]?.col || 1;
+      return L(
+        `当前选中的膜条 ${pc.letter || ''} 不做内部分隔，整条归入第 ${col} 列（其余膜条保留各自分隔设置）。`,
+        `Selected strip ${pc.letter || ''} has no internal divider and routes as a whole to column ${col} (other strips keep their own dividers).`
+      );
+    }
+    const lc = sp ? sp.segments[0]?.lanes : b.leftLaneCount;
+    const rc = sp ? sp.segments[1]?.lanes : b.rightLaneCount;
+    const dl = (sp && sp.dividers[0]?.lane) || b.dividerLane;
+    const span = (sp && sp.dividers[0]?.spanLanes) || 1;
+    const spanZh = span > 1 ? `（连续跳过 ${span} 道 Marker）` : '';
+    const spanEn = span > 1 ? ` (skipping ${span} Marker lanes)` : '';
     if (lc && rc) {
       const m = dl || (lc + 1);
       return L(
-        `将按第 ${m} 道 Marker 拆成左 ${lc} 道、右 ${rc} 道，并自动排成左右两列并列成图（也可在中间膜图上直接拖动橙色 M 分隔线）。`,
-        `Splits each strip at Marker lane ${m} into ${lc} left and ${rc} right lanes, arranged side by side in two figure columns (or drag the amber M divider line on the strip).`
+        `将按第 ${m} 道 Marker${spanZh}拆成左 ${lc} 道、右 ${rc} 道，并自动排成左右两列并列成图（也可在中间膜图上直接拖动橙色 M 分隔线）。`,
+        `Splits the strip at Marker lane ${m}${spanEn} into ${lc} left and ${rc} right lanes, arranged side by side in two figure columns (or drag the amber M divider line on the strip).`
       );
     }
     if (lc && !rc) {
       const m = dl || (lc + 1);
       return L(
-        `将按第 ${m} 道 Marker 拆成左侧 ${lc} 道、右侧自动计数，并自动排成左右两列并列成图（可在膜图上拖动橙色 M 分隔线微调）。`,
-        `Splits each strip at Marker lane ${m} into ${lc} left lanes and auto-counted right lanes, arranged in two side-by-side columns (drag the amber M divider on the strip to adjust).`
+        `将按第 ${m} 道 Marker${spanZh}拆成左侧 ${lc} 道、右侧自动计数，并自动排成左右两列并列成图（可在膜图上拖动橙色 M 分隔线微调）。`,
+        `Splits the strip at Marker lane ${m}${spanEn} into ${lc} left lanes and auto-counted right lanes, arranged in two side-by-side columns (drag the amber M divider on the strip to adjust).`
       );
     }
     if (!lc && rc) {
       const mText = dl ? L(`第 ${dl} 道 `, `lane ${dl} `) : '';
       return L(
-        `将按中间 ${mText}Marker 拆成左侧自动计数、右侧 ${rc} 道，并自动排成左右两列并列成图（可在膜图上拖动橙色 M 分隔线微调）。`,
-        `Splits each strip at the middle Marker ${mText}into auto-counted left lanes and ${rc} right lanes, arranged in two side-by-side columns (drag the amber M divider on the strip to adjust).`
+        `将按中间 ${mText}Marker${spanZh}拆成左侧自动计数、右侧 ${rc} 道，并自动排成左右两列并列成图（可在膜图上拖动橙色 M 分隔线微调）。`,
+        `Splits the strip at the middle Marker ${mText}${spanEn}into auto-counted left lanes and ${rc} right lanes, arranged in two side-by-side columns (drag the amber M divider on the strip to adjust).`
       );
     }
     const mNote = dl ? L(`（当前约第 ${dl} 道）`, ` (currently around lane ${dl})`) : '';
     return L(
-      `将在中间 Marker${mNote}处拆开左右两半，两侧各自识别泳道数并自动排成左右两列（可在中间膜图上直接拖动橙色 M 分隔线对准）。`,
-      `Splits each strip at the middle Marker${mNote}, detects left and right lane counts independently, and arranges them in two side-by-side columns (drag the amber M divider on the strip to align).`
+      `将在中间 Marker${mNote}${spanZh}处拆开左右两半，两侧各自识别泳道数并自动排成左右两列（可在中间膜图上直接拖动橙色 M 分隔线对准）。`,
+      `Splits the strip at the middle Marker${mNote}${spanEn}, detects left and right lane counts independently, and arranges them in two side-by-side columns (drag the amber M divider on the strip to align).`
     );
+  }
+  function renderPieceSplitBar(b) {
+    const bar = $('pieceSplitBar'), multiBox = $('multiSegmentBox'), singleGrid = $('singleSplitGrid');
+    if (!bar) return;
+    const pcs = (b && b.pieces) || [];
+    if (!b || !pcs.length) {
+      bar.innerHTML = '';
+      if (multiBox) multiBox.innerHTML = '';
+      return;
+    }
+    const activePc = App.activeStep2Piece(b);
+    const sp = App.effectivePieceSplit(b, activePc);
+    const maxColChoice = Math.max(4, sp.segments.length + 1, App.layoutColumns().length + 1, ...pcs.flatMap(p => App.effectivePieceSplit(b, p).segments.map(s => s.col || 1)));
+    const colOpts = sel => Array.from({ length: Math.min(8, maxColChoice) }, (_, i) => i + 1)
+      .map(c => `<option value="${c}"${c === sel ? ' selected' : ''}>${L(`第 ${c} 列`, `Column ${c}`)}</option>`).join('');
+    const hasSideBySide = App.hasSideBySidePieces(b);
+
+    let barHtml = '';
+    if (pcs.length > 1 || App.blotSplitActive(b)) {
+      barHtml += `<div class="ps-chips"><span class="ps-chips-lbl">${L('逐条膜设置：', 'Per-strip setup:')}</span>`
+        + pcs.map(p => `<button type="button" class="ps-chip${p.id === activePc.id ? ' on' : ''}" data-sel-piece="${esc(p.id)}"><span>${L('膜条', 'Strip')} ${esc(p.letter || '?')}</span><small>${esc(pieceBadgeSummary(b, p))}</small></button>`).join('')
+        + `</div>`;
+    }
+    barHtml += `<div class="ps-actions">`
+      + (sp.dividers.length === 0
+        ? `<label class="inline-label" style="font-size:12px">${L(`膜条 ${activePc.letter || ''} 归入`, `Strip ${activePc.letter || ''} →`)} <select id="pieceTargetColumn">${colOpts(sp.segments[0]?.col || 1)}</select></label>`
+        : '')
+      + `<button type="button" class="btn sm" id="btnAddPieceDivider">${sp.dividers.length === 0 ? L('＋ 在此膜条标分隔 Marker', '+ Add Marker divider on strip') : L('＋ 再加一处 M 分隔', '+ Add another M divider')}</button>`
+      + (sp.dividers.length > 0 ? `<button type="button" class="btn sm ghost" id="btnClearPieceDivider">${L('此膜条不分隔', 'No divider on this strip')}</button>` : '')
+      + (pcs.length > 1 && (sp.dividers.length > 0 || (sp.segments[0]?.col || 1) > 1) ? `<button type="button" class="btn sm ghost" id="btnSyncPieceDividers" title="${esc(L('按原图真实横向位置把分隔投射到同图对齐的膜条（短膜自动匹配对应列，不按百分比硬套）', 'Project dividers by true image X position onto aligned strips (short cut strips receive matching column automatically)'))}">${L('⇄ 同步到对齐膜条', '⇄ Sync to aligned strips')}</button>` : '')
+      + (hasSideBySide ? `<button type="button" class="btn sm ghost" id="btnAutoSideBySide">${L('⇄ 并排短膜自动分列', '⇄ Auto-column side-by-side strips')}</button>` : '')
+      + `</div>`;
+    bar.innerHTML = barHtml;
+
+    bar.querySelectorAll('[data-sel-piece]').forEach(btn => btn.onclick = () => {
+      App.selPiece = btn.dataset.selPiece;
+      G.View?.selectPiece?.(App.selPiece);
+      syncPieceSplitInputs();
+    });
+    const colSel = $('pieceTargetColumn');
+    if (colSel) colSel.onchange = done(e => {
+      App.setPieceSplit(b, activePc, { dividers: [], segments: [{ col: +e.target.value || 1, lanes: sp.segments[0]?.lanes || null }] });
+      syncPieceSplitInputs(); G.View.draw();
+    });
+    const addBtn = $('btnAddPieceDivider');
+    if (addBtn) addBtn.onclick = done(() => {
+      App.addPieceDivider(b, activePc);
+      syncPieceSplitInputs(); G.View.draw();
+    });
+    const clrBtn = $('btnClearPieceDivider');
+    if (clrBtn) clrBtn.onclick = done(() => {
+      App.setPieceSplit(b, activePc, { dividers: [], segments: [{ col: sp.segments[0]?.col || 1, lanes: null }] });
+      syncPieceSplitInputs(); G.View.draw();
+    });
+    const syncBtn = $('btnSyncPieceDividers');
+    if (syncBtn) syncBtn.onclick = done(() => {
+      const n = App.syncPieceSplitToAligned(b, activePc);
+      syncPieceSplitInputs(); G.View.draw();
+      toast(n ? L(`已按原图横向位置同步到其余 ${n} 条对齐膜条（Ctrl+Z 可撤销）`, `Synced by image X position to ${n} aligned strip${n === 1 ? '' : 's'} (Ctrl+Z to undo)`)
+        : L('本组没有其他横向重叠的膜条需要同步', 'No other horizontally overlapping strips in this group'));
+    });
+    const sbsBtn = $('btnAutoSideBySide');
+    if (sbsBtn) sbsBtn.onclick = done(() => {
+      const n = App.autoAssignSideBySidePieces(b);
+      syncPieceSplitInputs(); G.View.draw();
+      if (n) toast(L('已按左右位置将并排短膜分配到独立排版列（Ctrl+Z 可撤销）', 'Assigned side-by-side strips to separate figure columns (Ctrl+Z to undo)'));
+    });
+
+    if (!multiBox) return;
+    if (singleGrid) singleGrid.classList.toggle('hidden', sp.dividers.length !== 1);
+    if (sp.dividers.length === 0) {
+      multiBox.innerHTML = '';
+      return;
+    }
+    if (sp.dividers.length === 1) {
+      const d0 = sp.dividers[0], s0 = sp.segments[0], s1 = sp.segments[1];
+      multiBox.innerHTML = `<div class="ms-row ms-div"><b>${L('M 跳过', 'M skip')}</b>`
+        + `<select id="singleDividerSpan">${[1, 2, 3, 4].map(n => `<option value="${n}"${n === (d0.spanLanes || 1) ? ' selected' : ''}>${L(`${n} 道 Marker`, `${n} Marker lane${n > 1 ? 's' : ''}`)}</option>`).join('')}</select>`
+        + `<span>${L('左→', 'L→')}</span><select data-seg-col="0">${colOpts(s0?.col || 1)}</select>`
+        + `<span>${L('右→', 'R→')}</span><select data-seg-col="1">${colOpts(s1?.col || 2)}</select>`
+        + `</div>`;
+    } else {
+      const rowsHtml = [];
+      for (let i = 0; i < sp.segments.length; i++) {
+        const seg = sp.segments[i];
+        rowsHtml.push(`<div class="ms-row"><b>${L(`第 ${i + 1} 段`, `Seg ${i + 1}`)}</b>`
+          + `<label class="inline-label">${L('道数', 'Lanes')} <input type="number" class="num" min="1" max="60" step="1" data-seg-lanes="${i}" value="${seg.lanes || ''}" placeholder="${esc(L('自动', 'Auto'))}"></label>`
+          + `<label class="inline-label">${L('归入', 'To')} <select data-seg-col="${i}">${colOpts(seg.col || (i + 1))}</select></label></div>`);
+        if (i < sp.dividers.length) {
+          const d = sp.dividers[i];
+          rowsHtml.push(`<div class="ms-row ms-div"><b>M${i + 1}</b>`
+            + `<label class="inline-label">${L('跳过', 'Skip')} <select data-div-span="${i}">${[1, 2, 3, 4].map(n => `<option value="${n}"${n === (d.spanLanes || 1) ? ' selected' : ''}>${L(`${n} 道`, `${n} lane${n > 1 ? 's' : ''}`)}</option>`).join('')}</select></label>`
+            + `<span class="hint" style="margin:0">${L('可在膜图拖动位置或拉宽边缘', 'Drag on strip to move or widen')}</span>`
+            + `<button type="button" class="x" data-div-del="${esc(d.id)}" title="${esc(L('删除此分隔', 'Remove divider'))}" aria-label="${esc(L('删除此分隔', 'Remove divider'))}">×</button></div>`);
+        }
+      }
+      multiBox.innerHTML = rowsHtml.join('');
+    }
+    const singleSpan = $('singleDividerSpan');
+    if (singleSpan) singleSpan.onchange = done(e => {
+      const cur = App.effectivePieceSplit(b, activePc);
+      if (!cur.dividers[0]) return;
+      const nextDivs = JSON.parse(JSON.stringify(cur.dividers));
+      nextDivs[0].spanLanes = +e.target.value || 1;
+      nextDivs[0].widthFrac = null;
+      App.setPieceSplit(b, activePc, { dividers: nextDivs, segments: cur.segments });
+      syncPieceSplitInputs(); G.View.draw();
+    });
+    multiBox.querySelectorAll('[data-seg-col]').forEach(sel => sel.onchange = done(e => {
+      const idx = +sel.dataset.segCol, cur = App.effectivePieceSplit(b, activePc);
+      const nextSegs = JSON.parse(JSON.stringify(cur.segments));
+      if (nextSegs[idx]) nextSegs[idx].col = +e.target.value || 1;
+      App.setPieceSplit(b, activePc, { dividers: cur.dividers, segments: nextSegs });
+      syncPieceSplitInputs(); G.View.draw();
+    }));
+    multiBox.querySelectorAll('[data-seg-lanes]').forEach(inp => {
+      inp.addEventListener('input', e => {
+        const idx = +inp.dataset.segLanes, cur = App.effectivePieceSplit(b, activePc);
+        const nextSegs = JSON.parse(JSON.stringify(cur.segments));
+        if (nextSegs[idx]) nextSegs[idx].lanes = e.target.value ? Math.max(1, Math.min(60, Math.round(+e.target.value) || 1)) : null;
+        App.setPieceSplit(b, activePc, { dividers: cur.dividers, segments: nextSegs });
+        if ($('dividerPreviewHint')) $('dividerPreviewHint').textContent = dividerSummaryText(b);
+        G.View.draw();
+      });
+      inp.addEventListener('change', done());
+    });
+    multiBox.querySelectorAll('[data-div-span]').forEach(sel => sel.onchange = done(e => {
+      const idx = +sel.dataset.divSpan, cur = App.effectivePieceSplit(b, activePc);
+      const nextDivs = JSON.parse(JSON.stringify(cur.dividers));
+      if (nextDivs[idx]) { nextDivs[idx].spanLanes = +e.target.value || 1; nextDivs[idx].widthFrac = null; }
+      App.setPieceSplit(b, activePc, { dividers: nextDivs, segments: cur.segments });
+      syncPieceSplitInputs(); G.View.draw();
+    }));
+    multiBox.querySelectorAll('[data-div-del]').forEach(btn => btn.onclick = done(() => {
+      App.removePieceDivider(b, activePc, btn.dataset.divDel);
+      syncPieceSplitInputs(); G.View.draw();
+    }));
   }
   function syncPieceSplitInputs() {
     const b = S() && App.blot(App.viewBlot);
     const splitOn = App.blotSplitActive(b);
+    const activePc = b && App.activeStep2Piece(b);
+    const sp = b && activePc ? App.effectivePieceSplit(b, activePc) : null;
     $('stripModeContinuous')?.classList.toggle('on', !splitOn);
     $('stripModeContinuous')?.setAttribute('aria-checked', String(!splitOn));
     $('stripModeSplit')?.classList.toggle('on', splitOn);
@@ -1188,9 +1426,13 @@
     $('stripContinuousFields')?.classList.toggle('hidden', splitOn);
     $('stripSplitFields')?.classList.toggle('hidden', !splitOn);
     if (!b) return;
-    if ($('leftLanesBefore') && document.activeElement !== $('leftLanesBefore')) $('leftLanesBefore').value = b.leftLaneCount || '';
-    if ($('rightLanesBefore') && document.activeElement !== $('rightLanesBefore')) $('rightLanesBefore').value = b.rightLaneCount || '';
-    if ($('dividerLane') && document.activeElement !== $('dividerLane')) $('dividerLane').value = b.dividerLane || '';
+    renderPieceSplitBar(b);
+    const lc = sp && sp.dividers.length === 1 ? (sp.segments[0]?.lanes || '') : (b.leftLaneCount || '');
+    const rc = sp && sp.dividers.length === 1 ? (sp.segments[1]?.lanes || '') : (b.rightLaneCount || '');
+    const dl = sp && sp.dividers.length === 1 ? (sp.dividers[0]?.lane || b.dividerLane || '') : (b.dividerLane || '');
+    if ($('leftLanesBefore') && document.activeElement !== $('leftLanesBefore')) $('leftLanesBefore').value = lc;
+    if ($('rightLanesBefore') && document.activeElement !== $('rightLanesBefore')) $('rightLanesBefore').value = rc;
+    if ($('dividerLane') && document.activeElement !== $('dividerLane')) $('dividerLane').value = dl;
     if ($('dividerPreviewHint')) $('dividerPreviewHint').textContent = dividerSummaryText(b);
   }
   $('stripModeContinuous').onclick = done(() => {
@@ -1655,7 +1897,7 @@
     // the pieces this row runs across side by side (one protein on a membrane cut through), and splitting them
     const segLine = App.bindingGroups(row).length > 1 ? `<div class="legacy-binding"><b>${L('旧版把这些独立区域合成了一行', 'These independent regions were combined by an older version')}</b><p>${L('所以它们共用曝光和亮度。解除后保留当前图像设置，再分别编辑。', 'They currently share exposure and levels. Detach to keep their current image settings and edit them separately.')}</p><button class="btn sm primary" data-act="split">${L('解除绑定，分别编辑', 'Detach and edit separately')}</button></div>` : '';
     const cutIds = [...new Set(row.segs.filter(s => s.cut).map(s => s.cut.id))];
-    const cutInfo = cutIds.map(id => `<p class="hint">${L('这些是同一个原始框排除中间泳道后的片段，使用同一曝光。', 'These fragments come from one original crop with an internal lane omitted, so they use the same exposure.')} <button class="link" data-restore-cut="${id}">${L('包含中间泳道，恢复连续框', 'Include middle lanes; restore continuous box')}</button></p>`).join('');
+    const cutInfo = cutIds.map(id => `<p class="hint">${L('这些是同一个原始框排除中间泳道后的片段，使用同一曝光。', 'These fragments come from one original crop with an internal lane omitted, so they use the same exposure.')} <button class="link" data-restore-cut="${id}">${L('包含中间泳道，恢复连续框', 'Include middle lanes; restore continuous box')}</button> · <button class="link" data-split-cut-cols="${id}"><b>${L('拆成独立框并分入各列', 'Split into separate figure columns')}</b></button></p>`).join('');
     const boxes = row.segs.map(sg => {
       const pc = App.piece(b, sg.piece), n = App.nSample(sg), nm = sg.lanes.filter(l => l.r === 'm').length, nx = sg.lanes.filter(l => l.r === 'x').length;
       const cols = n > 1 ? `${sg.c0}–${App.segEnd(sg)}` : n ? String(sg.c0) : '—';
@@ -1665,7 +1907,8 @@
           <span class="bt-cols">${L(`成图第 <b>${cols}</b> 列`, `${n > 1 ? 'columns' : 'column'} <b>${cols}</b>`)}</span>
           <button class="pnav" data-shift="-1" title="${L('这个框的泳道在成图里往左挪一列（最左到第 1 列，不会推动其他行）', "Move this box's lanes one column left in the figure (down to column 1; other rows are not pushed)")}"${sg.c0 <= 1 ? ' disabled' : ''}>‹</button><button class="pnav" data-shift="1" title="${L('往右挪一列', 'One column right')}">›</button></div>
         <div class="bt-line"><span class="bt-even">${L('泳道数', 'Lanes')} <input type="number" class="num" min="1" max="60" value="${sg.lanes.length}"> </span>
-          <button class="btn sm ghost" data-act="redetect" title="${L('只看框里的像素，重新找泳道', 'Find the lanes again from the pixels in the box only')}">${sg.laneCount||S().defaultLaneCount ? L(`按 ${sg.laneCount||S().defaultLaneCount} 道定位`,`Locate ${sg.laneCount||S().defaultLaneCount} lanes`) : L('框内重新识别','Detect in box')}</button></div>
+          <button class="btn sm ghost" data-act="redetect" title="${L('只看框里的像素，重新找泳道', 'Find the lanes again from the pixels in the box only')}">${sg.laneCount||S().defaultLaneCount ? L(`按 ${sg.laneCount||S().defaultLaneCount} 道定位`,`Locate ${sg.laneCount||S().defaultLaneCount} lanes`) : L('框内重新识别','Detect in box')}</button>
+          ${row.segs.length === 1 && sg.lanes.length >= 3 ? `<button type="button" class="btn sm ghost" data-act="splitcols" title="${esc(L('只把当前这一行按中间 Marker 道拆成多段并分别放入各排版列（如通长 GAPDH 拆配左右两列）', 'Split only this row at internal Marker lane(s) into separate figure columns (e.g. uncut full-width GAPDH)'))}">${L('按分隔道拆成多列…', 'Split at Marker into columns…')}</button>` : ''}</div>
         ${sg.countOrigin==='image'&&sg.expectedLaneCount&&sg.expectedLaneCount!==sg.lanes.length?`<p class="hint count-note">${L(`图像识别 ${sg.lanes.length} 道，本框识别时参考 ${sg.expectedLaneCount} 道；已保留图像结果，可在上方单独修改。`,`Image detected ${sg.lanes.length} lanes; the reference at detection was ${sg.expectedLaneCount}. Image-based count retained; edit this box above if needed.`)}</p>`:sg.countOrigin==='reference'?`<p class="hint count-note">${L(`信号不清，暂按参考 ${sg.lanes.length} 道，请核对首尾位置。`,`Unclear signal: using the ${sg.lanes.length}-lane reference; check both endpoints.`)}</p>`:''}
         <div class="bt-line"><span class="bt-rot">${L('倾斜', 'Tilt')} <button class="pnav" data-rot="-0.1" title="${L('逆时针 0.1°（选中框后按 [ ）', '0.1° anticlockwise ([ with the box selected)')}">−</button><b>${(sg.rot || 0).toFixed(1)}°</b><button class="pnav" data-rot="0.1" title="${L('顺时针 0.1°（选中框后按 ] ）', '0.1° clockwise (] with the box selected)')}">+</button></span>
           <button class="btn sm ghost" data-act="level" title="${L('按框里的条带把框摆正（条带和膜条不完全水平时）', "Level the box by its bands (when bands and strip aren't quite horizontal)")}">${L('按条带摆正', 'Level by bands')}</button>${sg.rot ? `<button class="link" data-act="rot0">${L('归零', 'Reset')}</button>` : ''}</div>
@@ -1679,6 +1922,10 @@
     wrap.querySelector('[data-act="zoom"]').onclick = () => { App.viewBlot = row.blot; App.viewImg = row.img; App.emit('select'); G.View.fitRow(row); };
     wrap.querySelectorAll('[data-restore-cut]').forEach(btn => btn.onclick = done(() => {
       if (!App.restoreContinuous(row, btn.dataset.restoreCut)) toast(L('这些框的位置或角度已分开，请撤销移动后再恢复连续框。', 'These boxes have moved apart or rotated. Undo those changes before restoring a continuous box.'));
+    }));
+    wrap.querySelectorAll('[data-split-cut-cols]').forEach(btn => btn.onclick = done(() => {
+      const created = App.splitRowToColumns(row);
+      if (created.length >= 2) toast(L(`已拆成 ${created.length} 个独立蛋白框并分别放入第 1–${created.length} 列（Ctrl+Z 可撤销）`, `Split into ${created.length} independent protein rows across columns 1–${created.length} (Ctrl+Z to undo)`), 3800);
     }));
     const split = wrap.querySelector('[data-act="split"]');
     if (split) split.onclick = done(() => { App.splitRow(row); toast(L('已解除绑定：当前曝光、亮度和名称保留，之后各自编辑', 'Detached: exposure, levels and names kept; edit each region independently'), 3800); });
@@ -1710,6 +1957,42 @@
         toast(sg.laneCount ? L(`已按 ${sg.laneCount} 道排布，可拖动首尾泳道线微调`, `Placed ${sg.laneCount} lanes; drag the two end lines to fine-tune`) : n ? L(`框内识别出 ${n} 道${nm ? `（另有 ${nm} 道 Marker）` : ''}`, `Found ${pl(n, 'lane')} in the box${nm ? ` (and ${pl(nm, 'marker lane')})` : ''}`)
           : L('框里没识别到泳道：拖框调整范围，或直接修改泳道数', 'No lanes found in the box: drag the box to adjust it, or change the lane count'), 3200);
       });
+      const splitColsBtn = div.querySelector('[data-act="splitcols"]');
+      if (splitColsBtn) splitColsBtn.onclick = e => {
+        e.stopPropagation();
+        const defMid = Math.max(2, Math.min(sg.lanes.length - 1, Math.ceil(sg.lanes.length / 2)));
+        pop.innerHTML = `<div class="unify-height-pop"><h4>${L('按中间 Marker 道拆开本行并分列', 'Split this row at Marker lane(s) into columns')}</h4>`
+          + `<p class="hint">${L(`本框共 ${sg.lanes.length} 道。输入中间作为分隔的 Marker 泳道序号（如 <b>${defMid}</b>；多处或连续双 Marker 用逗号分隔，如 <b>5, 10</b> 或 <b>7, 8</b>）：`, `This box has ${sg.lanes.length} lanes. Enter internal Marker lane number(s) to omit and split at (e.g. <b>${defMid}</b>, or comma-separated like <b>5, 10</b> or <b>7, 8</b>):`)}</p>`
+          + `<div class="field inline"><label class="inline-label">${L('分隔泳道号', 'Marker lane #')} <input type="text" id="splitRowLanesInput" value="${defMid}" style="width:110px"></label></div>`
+          + `<p class="hint">${L('仅拆分当前这一行蛋白（保留曝光和亮度），拆出的各段依次放入第 1、2… 列；Ctrl+Z 可撤销。', 'Splits only this protein row (keeping its exposure and levels) and places the resulting segments into columns 1, 2…; Ctrl+Z undoes.')}</p>`
+          + `<div class="actions"><button type="button" class="btn sm" id="splitRowCancel">${L('取消', 'Cancel')}</button><button type="button" class="btn sm primary" id="splitRowApply">${L('立即拆分并分列', 'Split into columns')}</button></div></div>`;
+        placePop(splitColsBtn);
+        const inpSplit = $('splitRowLanesInput');
+        const runSplit = () => {
+          const nums = (inpSplit.value || '').split(/[,\s，;；]+/).filter(Boolean).map(v => Math.round(+v)).filter(v => v > 1 && v < sg.lanes.length);
+          if (!nums.length) {
+            toast(L(`请输入 2 到 ${sg.lanes.length - 1} 之间的内部泳道序号`, `Enter internal lane number(s) between 2 and ${sg.lanes.length - 1}`));
+            inpSplit.focus();
+            return;
+          }
+          closePop();
+          const created = App.splitRowToColumns(row, nums);
+          if (created.length >= 2) {
+            App.commit();
+            toast(L(`已将本行拆成 ${created.length} 段并分入第 1–${created.length} 列（Ctrl+Z 可撤销）`, `Split this row into ${created.length} segments across columns 1–${created.length} (Ctrl+Z to undo)`), 3800);
+          } else {
+            toast(L('未能拆分：请确保所填泳道两侧都至少有 1 道样本', 'Could not split: ensure sample lanes remain on both sides'));
+          }
+        };
+        $('splitRowCancel').onclick = () => closePop();
+        $('splitRowApply').onclick = runSplit;
+        inpSplit.focus(); inpSplit.select();
+        inpSplit.addEventListener('keydown', ev => {
+          if (composing(ev)) return;
+          if (ev.key === 'Enter') { ev.preventDefault(); runSplit(); }
+          if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closePop(); }
+        });
+      };
       const pcOf = () => App.pieceOf(row, sg);
       div.querySelectorAll('[data-rot]').forEach(btn => btn.onclick = done(() => { App.setSegRot(pcOf(), sg, (sg.rot || 0) + +btn.dataset.rot); App.findBand(row, sg); }));
       div.querySelector('[data-act="level"]').onclick = done(() => {
@@ -1739,10 +2022,11 @@
     App.emit('select');
   }
   function fillDatalist(kda) {
+    const custom = (G.ProteinNames?.custom?.() || []).map(x => x.name);
     const sug = G.ProteinLadders.suggest(kda);
     const used = [...new Set(S().rows.map(r => r.name).filter(Boolean))];
     const base = ['GAPDH', 'β-actin', 'α-tubulin', 'Vinculin', 'HSP90', 'Lamin B1', 'Histone H3', 'p-ERK1/2', 'ERK1/2', 'p-AKT (S473)', 'AKT', 'Cleaved caspase-3', 'PARP', 'LC3B', 'p62'];
-    $('protList').innerHTML = [...new Set(sug.concat(used, base))].map(n => `<option value="${esc(n)}">`).join('');
+    $('protList').innerHTML = [...new Set(custom.concat(sug, used, base))].map(n => `<option value="${esc(n)}">`).join('');
   }
   function deleteSelectedBoxes(){const n=App.deleteBoxes();if(n)toast(L(`已删除 ${n} 个蛋白框（Ctrl+Z 可撤销）`,`Deleted ${n} protein boxes (Ctrl+Z to undo)`));}
   $('deleteSelectedBoxes').onclick=deleteSelectedBoxes;
@@ -2169,7 +2453,7 @@
     box.style.top = clamp(r.top + r.height / 2 - 15, 56, innerHeight - 40) + 'px';
     box.classList.remove('hidden');
     if (box === fta) { fta.rows = 1; autoRows(); }
-    syncBar(); placeBar();
+    syncBar(); G.ProteinNames?.onEditorOpened?.(edit); placeBar();
     box.focus(); box.select();
   }
   // only a group label keeps line breaks; spaces around them tidied
@@ -2179,6 +2463,7 @@
     const e = edit, box = edBox(); edit = null;
     setV(e, revert ? e.orig : cleanText(e.kind, box.value));
     G.Formatting?.closed(revert);
+    G.ProteinNames?.onEditorClosed?.();
     fed.classList.add('hidden'); fta.classList.add('hidden'); bar.classList.add('hidden');
     App.commit();
   }
@@ -2187,7 +2472,7 @@
     box.addEventListener('input', () => {
       if (!edit || edBox() !== box) return;
       if (edit.kind !== 'group' && box.value.includes('\n')) box.value = box.value.replace(/\n/g, ' ');     // (pasted text)
-      setV(edit, box.value); App.saveDraftSoon(); if (box === fta) autoRows(); App.refresh();
+      setV(edit, box.value); G.ProteinNames?.onEditorInput?.(edit); App.saveDraftSoon(); if (box === fta) autoRows(); App.refresh();
     });
     box.addEventListener('keydown', e => {
       if (!edit || composing(e)) return;          // (the IME is choosing characters: Enter belongs to it)
@@ -2226,7 +2511,7 @@
   function editRowName(id) { requestAnimationFrame(() => requestAnimationFrame(() => openEd('rowname', id))); }
   // undo / redo / another project: open editors belong to the old state — dropped without writing back
   App.onSwap = () => {
-    if (edit) { edit = null; fed.classList.add('hidden'); fta.classList.add('hidden'); bar.classList.add('hidden'); }
+    if (edit) { edit = null; G.ProteinNames?.onEditorClosed?.(); fed.classList.add('hidden'); fta.classList.add('hidden'); bar.classList.add('hidden'); }
     dropPop();App.selectedBoxes.clear();
   };
 
@@ -3055,6 +3340,10 @@
       settings: s,
       sampleUnit: s.sampleUnit,
       includeSaturatedInStats: s.includeSaturatedInStats,
+      controlScope: s.controlScope,
+      columnControls: s.controlScope === 'per-column'
+        ? Object.fromEntries(Object.entries(s.columnControls).map(([cid, rid]) => [cid, { rowId: rid, row: (App.row(rid) || {}).name || null }]))
+        : null,
       control: s.controlRow ? { row: (App.row(s.controlRow) || {}).name || null, source: s.controlSource } : null,
       totalProteinImage: s.totalImage ? ((App.images.get(s.totalImage) || {}).name || null) : null,
       parameters: App.processingLog().quantification,
@@ -3110,7 +3399,11 @@
     if (eight) bits.push('Some membranes were recorded at 8 bits per channel; their volumes are therefore compared only within the same membrane.');
     if (s.method === 'control') {
       const controls = [...new Set(blocks.flatMap(block => block.rows.filter(entry => entry.denom && entry.control).map(entry => `${qName(entry.row)} / ${qName(App.row(entry.control))} (${qMembrane(entry)})`)))];
-      if (controls.length) bits.push(`Signals were divided by the loading-control signal from one row selected in the completed figure, matching corresponding figure-lane numbers across source image groups: ${controls.join('; ')}. Loading-control and sample correspondence were selected by the user. Missing or invalid control lanes were excluded without shifting later lane matches.`);
+      if (controls.length) {
+        bits.push(s.controlScope === 'per-column' && blocks.length > 1
+          ? `Signals were divided by the loading-control signal explicitly selected for each layout column, matching corresponding figure-lane numbers within each panel: ${controls.join('; ')}. Loading-control and sample correspondence were selected by the user. Missing or invalid control lanes were excluded without shifting later lane matches.`
+          : `Signals were divided by the loading-control signal from one row selected in the completed figure, matching corresponding figure-lane numbers across source image groups: ${controls.join('; ')}. Loading-control and sample correspondence were selected by the user. Missing or invalid control lanes were excluded without shifting later lane matches.`);
+      }
       else bits.push('No valid loading control was selected; no normalised target/control values are reported.');
     } else if (s.method === 'total') {
       const t = App.images.get(s.totalImage);

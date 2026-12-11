@@ -317,7 +317,7 @@
     });
     if (marking) drawMarking(b, line);
     if (pcsEd) drawPieceEdit(line);
-    else if (App.curStep === 2 && App.blotSplitActive && App.blotSplitActive(b)) (b.pieces || []).forEach(pc => drawPieceDivider(b, pc, line));
+    else if (App.curStep === 2) (b.pieces || []).forEach(pc => drawPieceDivider(b, pc, line, false));
     // a box being drawn (adding a row)
     if (drag && drag.h.type === 'newbox' && drag.moved && drag.cur) {
       const [ua, va] = drag.a, [ub, vb] = WB.toFrame(drag.F, drag.cur.x, drag.cur.y);
@@ -434,79 +434,131 @@
   let lastCapsules = [];
   const editing = () => App.mode === 'pieces' && pedit;
   function piecesStart() {
-    const b = App.blot(App.viewBlot);
-    pedit = { pcs: ((b && b.pieces) || []).map(p => ({ id: p.id, cx: p.cx, cy: p.cy, angle: p.angle, w: p.w, h: p.h, letter: p.letter })), sel: null, changed: false };
+    const b = App.blot(App.viewBlot), pcs = ((b && b.pieces) || []).map(p => ({ id: p.id, cx: p.cx, cy: p.cy, angle: p.angle, w: p.w, h: p.h, letter: p.letter }));
+    const initSel = (App.selPiece && pcs.some(p => p.id === App.selPiece)) ? App.selPiece : (pcs[0]?.id || null);
+    App.selPiece = initSel;
+    pedit = { pcs, sel: initSel, changed: false };
     fitFull();
   }
   function syncPiecesIfClean() {
     if (!editing() || pedit.changed) return;
     const b = App.blot(App.viewBlot);
-    if (b) pedit.pcs = (b.pieces || []).map(p => ({ id: p.id, cx: p.cx, cy: p.cy, angle: p.angle, w: p.w, h: p.h, letter: p.letter }));
+    if (b) {
+      pedit.pcs = (b.pieces || []).map(p => ({ id: p.id, cx: p.cx, cy: p.cy, angle: p.angle, w: p.w, h: p.h, letter: p.letter }));
+      if (!pedit.sel || !pedit.pcs.some(p => p.id === pedit.sel)) pedit.sel = pedit.pcs[0]?.id || null;
+      App.selPiece = pedit.sel;
+    }
   }
   // the outlines as edited (apply) or nothing (dropped)
   function piecesEnd(apply) { const e = pedit; pedit = null; draw(); return apply && e && e.changed ? e.pcs : null; }
   const ROT = 26;              // the turning dot: px above the middle of the top edge
-  function dividerFracOf(b, pc) {
-    if (!b || !pc || !App.blotSplitActive || !App.blotSplitActive(b)) return null;
-    if (Number.isFinite(b.dividerFrac) && b.dividerFrac > 0.04 && b.dividerFrac < 0.96) return b.dividerFrac;
+  function pieceSplitLayout(b, pc) {
+    if (!b || !pc || !App.effectivePieceSplit) return null;
     const orig = App.piece(b, pc.id) || pc;
-    if (orig.roles && orig.roles.length >= 3 && b.dividerLane > 0 && b.dividerLane <= orig.roles.length && (!b.leftLaneCount && !b.rightLaneCount || b.leftLaneCount + 1 + b.rightLaneCount === orig.roles.length)) {
-      const u = orig.u0 + (b.dividerLane - 1) * orig.pitch;
-      return Math.max(0.08, Math.min(0.92, u / Math.max(1, pc.w) + 0.5));
+    const sp = App.effectivePieceSplit(b, orig);
+    const isSel = pc.id === ((editing() && pedit.sel) || App.selPiece);
+    const splitActive = sp.dividers.length > 0 || sp.segments.some(s => s.col > 1) || App.blotSplitActive(b);
+    const F = pFrame(pc);
+    const pEst = orig.pitch > 10 ? orig.pitch : Math.max(24, pc.w / 10);
+    const K = sp.dividers.length;
+    const dividers = sp.dividers.map((d, idx) => {
+      const u = (d.frac - 0.5) * pc.w;
+      const span = Math.max(1, d.spanLanes || 1);
+      const halfU = d.widthFrac > 0 ? Math.max(6, (d.widthFrac * pc.w) / 2) : Math.max(6, Math.min(pc.w * 0.22, pEst * (0.38 + (span - 1) * 0.5)));
+      const topImg = WB.toImg(F, u, -pc.h / 2), botImg = WB.toImg(F, u, pc.h / 2);
+      const top = toScr(topImg[0], topImg[1]), bot = toScr(botImg[0], botImg[1]);
+      const lTop = toScr(...WB.toImg(F, u - halfU, -pc.h / 2)), lBot = toScr(...WB.toImg(F, u - halfU, pc.h / 2));
+      const rTop = toScr(...WB.toImg(F, u + halfU, -pc.h / 2)), rBot = toScr(...WB.toImg(F, u + halfU, pc.h / 2));
+      const vx = bot.x - top.x, vy = bot.y - top.y, vlen = Math.hypot(vx, vy) || 1;
+      const baseName = K > 1 ? `M${idx + 1}` : 'M';
+      const spanNote = span > 1 ? `(${span})` : '';
+      const label = K === 1 && span === 1 ? L('⇔ M 分隔', '⇔ M divider') : `⇔ ${baseName}${spanNote}`;
+      ctx.font = `700 10px ${FONT}`;
+      const delW = isSel ? 13 : 0;
+      const pw = Math.ceil(ctx.measureText(label).width) + 10 + delW, ph = 16;
+      const stagger = K > 1 ? (idx % 2) * 15 : 0;
+      const hcX = top.x + (vx / vlen) * Math.min(13 + stagger, vlen * 0.65), hcY = top.y + (vy / vlen) * Math.min(13 + stagger, vlen * 0.65);
+      const pill = { x: hcX - pw / 2, y: hcY - ph / 2, w: pw, h: ph };
+      const delBox = isSel ? { x: pill.x + pill.w - 14, y: pill.y, w: 14, h: ph } : null;
+      return { idx, id: d.id, frac: d.frac, spanLanes: span, widthFrac: d.widthFrac, u, halfU, top, bot, lTop, lBot, rTop, rBot, pill, delBox, txt: label };
+    });
+
+    const segments = [];
+    if (splitActive || isSel) {
+      const boundsU = [-pc.w / 2, ...dividers.map(d => d.u), pc.w / 2];
+      for (let sIdx = 0; sIdx < sp.segments.length; sIdx++) {
+        const seg = sp.segments[sIdx] || { col: sIdx + 1, lanes: null };
+        const midU = (boundsU[sIdx] + boundsU[sIdx + 1]) / 2;
+        const pt = toScr(...WB.toImg(F, midU, -pc.h / 2));
+        const lanePart = seg.lanes ? L(` · ${seg.lanes}道`, ` · ${seg.lanes}`) : (K > 0 ? L(' · 自动', ' · auto') : '');
+        const label = L(`列${seg.col}${lanePart}`, `Col ${seg.col}${lanePart}`);
+        ctx.font = `600 10px ${FONT}`;
+        const lw = Math.ceil(ctx.measureText(label).width) + 12, lh = 16;
+        const boxRect = { x: pt.x - lw / 2, y: pt.y - 20, w: lw, h: lh };
+        segments.push({ idx: sIdx, col: seg.col, lanes: seg.lanes, pt, box: boxRect, label });
+      }
     }
-    if (b.leftLaneCount > 0 && b.rightLaneCount > 0) {
-      return Math.max(0.08, Math.min(0.92, (b.leftLaneCount + 0.5) / (b.leftLaneCount + 1 + b.rightLaneCount)));
+
+    let addPill = null;
+    if (isSel && pc.w * view.s >= 90) {
+      const tr = toScr(...WB.toImg(F, pc.w / 2, -pc.h / 2));
+      const addTxt = L('+M 分隔', '+M split');
+      ctx.font = `700 10px ${FONT}`;
+      const aw = Math.ceil(ctx.measureText(addTxt).width) + 10, ah = 16;
+      addPill = { x: tr.x - aw - 2, y: tr.y - 20, w: aw, h: ah, txt: addTxt };
     }
-    const d = b.dividerLane > 0 ? b.dividerLane : ((b.leftLaneCount || (App.S && App.S.defaultLaneCount) || 4) + 1);
-    const estTot = b.rightLaneCount ? (d + b.rightLaneCount)
-      : (orig.roles && orig.roles.length >= d + 1 ? orig.roles.length
-      : Math.max(d + 1, (b.leftLaneCount || (App.S && App.S.defaultLaneCount)) ? (b.leftLaneCount || App.S.defaultLaneCount) * 2 + 1 : Math.round(pc.w / Math.max(20, orig.pitch || 80)) || (d * 2 - 1)));
-    return Math.max(0.08, Math.min(0.92, (d - 0.5) / Math.max(3, estTot)));
+    return { sp, isSel, splitActive, dividers, segments, addPill };
   }
-  function dividerGeom(b, pc) {
-    const frac = dividerFracOf(b, pc);
-    if (frac == null) return null;
-    const F = pFrame(pc), u = (frac - 0.5) * pc.w;
-    const topImg = WB.toImg(F, u, -pc.h / 2), botImg = WB.toImg(F, u, pc.h / 2);
-    const top = toScr(topImg[0], topImg[1]), bot = toScr(botImg[0], botImg[1]);
-    const vx = bot.x - top.x, vy = bot.y - top.y, vlen = Math.hypot(vx, vy) || 1;
-    const txt = L('⇔ M 分隔', '⇔ M divider');
-    ctx.font = `700 10px ${FONT}`;
-    const pw = Math.ceil(ctx.measureText(txt).width) + 10, ph = 16;
-    const hcX = top.x + (vx / vlen) * Math.min(13, vlen * 0.45), hcY = top.y + (vy / vlen) * Math.min(13, vlen * 0.45);
-    const pill = { x: hcX - pw / 2, y: hcY - ph / 2, w: pw, h: ph };
-    const pL = toScr(...WB.toImg(F, (-pc.w / 2 + u) / 2, -pc.h / 2));
-    const pR = toScr(...WB.toImg(F, (u + pc.w / 2) / 2, -pc.h / 2));
-    const leftTxt = b.leftLaneCount ? L(`左列 · ${b.leftLaneCount} 道`, `Left · ${b.leftLaneCount}`) : L('左列 · 自动', 'Left · auto');
-    const rightTxt = b.rightLaneCount ? L(`右列 · ${b.rightLaneCount} 道`, `Right · ${b.rightLaneCount}`) : L('右列 · 自动', 'Right · auto');
-    return { frac, u, topImg, botImg, top, bot, pill, txt, pL, pR, leftTxt, rightTxt };
-  }
-  function drawPieceDivider(b, pc, line) {
-    const g = dividerGeom(b, pc);
-    if (!g) return;
-    const F = pFrame(pc), bandHalf = Math.max(6, Math.min(pc.w * 0.04, 24));
-    const bandPts = [[g.u - bandHalf, -pc.h / 2], [g.u + bandHalf, -pc.h / 2], [g.u + bandHalf, pc.h / 2], [g.u - bandHalf, pc.h / 2]].map(([u, v]) => WB.toImg(F, u, v));
-    ctx.fillStyle = 'rgba(245, 158, 11, 0.14)'; line(bandPts, true); ctx.fill();
-    const active = (drag && drag.h.type === 'pcdiv') || (hover && hover.type === 'pcdiv');
-    ctx.strokeStyle = active ? '#b45309' : '#d97706';
-    ctx.lineWidth = active ? 2.6 : 2;
-    ctx.setLineDash([6, 4]);
-    ctx.beginPath(); ctx.moveTo(g.top.x, g.top.y); ctx.lineTo(g.bot.x, g.bot.y); ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = active ? '#d97706' : '#f59e0b';
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.4;
-    roundRect(g.pill.x, g.pill.y, g.pill.w, g.pill.h, 8); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#fff'; ctx.font = `700 10px ${FONT}`; ctx.textAlign = 'center';
-    ctx.fillText(g.txt, g.pill.x + g.pill.w / 2, g.pill.y + 11.5);
-    if (pc.w * view.s >= 120) {
-      ctx.font = `600 10px ${FONT}`;
-      [[g.pL, g.leftTxt, '#1e40af'], [g.pR, g.rightTxt, '#92400e']].forEach(([pt, label, fg]) => {
-        const lw = Math.ceil(ctx.measureText(label).width) + 10;
-        const lx = pt.x - lw / 2, ly = pt.y - 19;
-        ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.strokeStyle = 'rgba(148,163,184,0.6)'; ctx.lineWidth = 1;
-        roundRect(lx, ly, lw, 15, 5); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.fillText(label, pt.x, ly + 11);
+  function drawPieceDivider(b, pc, line, inEdit = true) {
+    const lay = pieceSplitLayout(b, pc);
+    if (!lay) return;
+    const F = pFrame(pc);
+    lay.dividers.forEach(g => {
+      const bandPts = [[g.u - g.halfU, -pc.h / 2], [g.u + g.halfU, -pc.h / 2], [g.u + g.halfU, pc.h / 2], [g.u - g.halfU, pc.h / 2]].map(([u, v]) => WB.toImg(F, u, v));
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.16)'; line(bandPts, true); ctx.fill();
+      ctx.strokeStyle = 'rgba(217, 119, 6, 0.45)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(g.lTop.x, g.lTop.y); ctx.lineTo(g.lBot.x, g.lBot.y);
+      ctx.moveTo(g.rTop.x, g.rTop.y); ctx.lineTo(g.rBot.x, g.rBot.y); ctx.stroke();
+      const active = ((drag && (drag.h.type === 'pcdiv' || drag.h.type === 'pcdivw') && drag.h.pc?.id === pc.id && drag.h.divIdx === g.idx)
+        || (hover && (hover.type === 'pcdiv' || hover.type === 'pcdivw') && hover.pc?.id === pc.id && hover.divIdx === g.idx));
+      ctx.strokeStyle = active ? '#b45309' : '#d97706';
+      ctx.lineWidth = active ? 2.6 : 2;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath(); ctx.moveTo(g.top.x, g.top.y); ctx.lineTo(g.bot.x, g.bot.y); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = active ? '#d97706' : '#f59e0b';
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.4;
+      roundRect(g.pill.x, g.pill.y, g.pill.w, g.pill.h, 8); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.font = `700 10px ${FONT}`; ctx.textAlign = 'left';
+      ctx.fillText(g.txt, g.pill.x + 6, g.pill.y + 11.5);
+      if (g.delBox) {
+        ctx.fillStyle = 'rgba(120, 53, 15, 0.25)';
+        roundRect(g.delBox.x + 1, g.delBox.y + 2, g.delBox.w - 3, g.delBox.h - 4, 5); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
+        ctx.fillText('×', g.delBox.x + g.delBox.w / 2 - 0.5, g.delBox.y + 11.5);
+      }
+    });
+    if (pc.w * view.s >= 95) {
+      const palette = ['#1e40af', '#0f766e', '#7c2d12', '#6d28d9', '#be123c'];
+      lay.segments.forEach(seg => {
+        if (lay.addPill && seg.box.x + seg.box.w > lay.addPill.x - 4 && lay.dividers.length === 0) {
+          seg.box.x = Math.min(seg.box.x, lay.addPill.x - seg.box.w - 6);
+        }
+        const fg = palette[(Math.max(1, seg.col) - 1) % palette.length];
+        ctx.fillStyle = 'rgba(255,255,255,0.93)';
+        ctx.strokeStyle = seg.col > 1 ? fg : 'rgba(148,163,184,0.75)';
+        ctx.lineWidth = seg.col > 1 ? 1.3 : 1;
+        roundRect(seg.box.x, seg.box.y, seg.box.w, seg.box.h, 5); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = fg; ctx.font = `700 10px ${FONT}`; ctx.textAlign = 'center';
+        ctx.fillText(seg.label, seg.box.x + seg.box.w / 2, seg.box.y + 11.5);
       });
+      if (inEdit && lay.addPill) {
+        const ap = lay.addPill;
+        ctx.fillStyle = '#fffbeb'; ctx.strokeStyle = '#d97706'; ctx.lineWidth = 1.2;
+        roundRect(ap.x, ap.y, ap.w, ap.h, 5); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#b45309'; ctx.font = `700 10px ${FONT}`; ctx.textAlign = 'center';
+        ctx.fillText(ap.txt, ap.x + ap.w / 2, ap.y + 11.5);
+      }
     }
   }
   function pieceHandles(pc) {
@@ -525,7 +577,7 @@
       const t = letterTag(pc);
       ctx.fillStyle = sel ? '#2f6feb' : 'rgba(47,111,235,.85)'; roundRect(t.x, t.y, t.w, t.h, 4); ctx.fill();
       ctx.fillStyle = '#fff'; ctx.font = `700 11px ${FONT}`; ctx.textAlign = 'center'; ctx.fillText(pc.letter || '+', t.x + t.w / 2, t.y + 12);
-      drawPieceDivider(b, pc, line);
+      drawPieceDivider(b, pc, line, true);
       if (!sel) return;
       const hs = pieceHandles(pc), r = hs.pop();
       ctx.strokeStyle = '#2f6feb'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(r.top.x, r.top.y); ctx.lineTo(r.x, r.y); ctx.stroke();
@@ -542,15 +594,33 @@
     const b = App.blot(App.viewBlot);
     const sel = pedit.pcs.find(p => p.id === pedit.sel), p = toImg(sx, sy);
     for (const pc of pedit.pcs) {
-      const g = dividerGeom(b, pc);
-      if (g && sx >= g.pill.x - 3 && sx <= g.pill.x + g.pill.w + 3 && sy >= g.pill.y - 3 && sy <= g.pill.y + g.pill.h + 3) {
-        return { type: 'pcdiv', pc };
+      const lay = pieceSplitLayout(b, pc);
+      if (!lay) continue;
+      if (lay.addPill && sx >= lay.addPill.x - 2 && sx <= lay.addPill.x + lay.addPill.w + 2 && sy >= lay.addPill.y - 2 && sy <= lay.addPill.y + lay.addPill.h + 2) {
+        return { type: 'pcdivadd', pc };
+      }
+      for (const g of lay.dividers) {
+        if (g.delBox && sx >= g.delBox.x - 1 && sx <= g.delBox.x + g.delBox.w + 2 && sy >= g.delBox.y - 2 && sy <= g.delBox.y + g.delBox.h + 2) {
+          return { type: 'pcdivdel', pc, divIdx: g.idx, divId: g.id };
+        }
+        if (sx >= g.pill.x - 3 && sx <= g.pill.x + g.pill.w + 3 && sy >= g.pill.y - 3 && sy <= g.pill.y + g.pill.h + 3) {
+          return { type: 'pcdiv', pc, divIdx: g.idx, divId: g.id };
+        }
+      }
+      for (const seg of lay.segments) {
+        if (sx >= seg.box.x - 2 && sx <= seg.box.x + seg.box.w + 2 && sy >= seg.box.y - 2 && sy <= seg.box.y + seg.box.h + 2) {
+          return { type: 'pcsegcol', pc, segIdx: seg.idx };
+        }
       }
     }
     if (sel) for (const hd of pieceHandles(sel)) if (Math.hypot(sx - hd.x, sy - hd.y) <= (hd.k === 'rot' ? 9 : 7)) return { type: hd.k === 'rot' ? 'pcrot' : 'pcsize', k: hd.k, pc: sel };
     for (const pc of pedit.pcs) {
-      const g = dividerGeom(b, pc);
-      if (g && segDist(sx, sy, g.top, g.bot) <= 7) return { type: 'pcdiv', pc };
+      const lay = pieceSplitLayout(b, pc);
+      if (!lay) continue;
+      for (const g of lay.dividers) {
+        if (segDist(sx, sy, g.top, g.bot) <= 6) return { type: 'pcdiv', pc, divIdx: g.idx, divId: g.id };
+        if (segDist(sx, sy, g.lTop, g.lBot) <= 5 || segDist(sx, sy, g.rTop, g.rBot) <= 5) return { type: 'pcdivw', pc, divIdx: g.idx, divId: g.id };
+      }
     }
     const inside = pedit.pcs.filter(pc => { const [u, v] = WB.toFrame(pFrame(pc), p.x, p.y); return Math.abs(u) <= pc.w / 2 && Math.abs(v) <= pc.h / 2; });
     // the selected one first, then the smallest (a piece drawn inside a big wrong one stays reachable)
@@ -559,26 +629,50 @@
   }
   function pieceDrag(d, p, e) {
     const pc = d.h.pc, o = d.orig;
-    if (d.h.type === 'pcdiv') {
+    if (d.h.type === 'pcdiv' || d.h.type === 'pcdivw') {
       const b = App.blot(App.viewBlot);
-      if (!b || !pc) return;
+      const origPc = b && pc && (App.piece(b, pc.id) || pc);
+      if (!b || !origPc) return;
       const F = pFrame(pc), [u] = WB.toFrame(F, p.x, p.y);
-      const frac = Math.round(Math.max(0.08, Math.min(0.92, u / Math.max(1, pc.w) + 0.5)) * 1000) / 1000;
-      b.dividerFrac = frac;
-      b.dividerMode = 'split';
-      const orig = App.piece(b, pc.id) || pc;
-      if (b.leftLaneCount > 0 && b.rightLaneCount > 0) {
-        const totalSlots = b.leftLaneCount + 1 + b.rightLaneCount;
-        const nextLeft = Math.max(1, Math.min(totalSlots - 2, Math.round(frac * totalSlots - 0.5)));
-        b.leftLaneCount = nextLeft;
-        b.rightLaneCount = totalSlots - 1 - nextLeft;
-        b.dividerLane = nextLeft + 1;
+      const sp = App.effectivePieceSplit(b, origPc);
+      const idx = d.h.divId ? sp.dividers.findIndex(x => x.id === d.h.divId) : d.h.divIdx;
+      const targetIdx = idx >= 0 ? idx : (d.h.divIdx || 0);
+      if (!sp.dividers[targetIdx]) return;
+      const nextDivs = JSON.parse(JSON.stringify(sp.dividers));
+      const nextSegs = JSON.parse(JSON.stringify(sp.segments));
+      if (d.h.type === 'pcdivw') {
+        const centerU = (nextDivs[targetIdx].frac - 0.5) * pc.w;
+        const halfW = Math.max(6, Math.min(pc.w * 0.22, Math.abs(u - centerU)));
+        nextDivs[targetIdx].widthFrac = Math.round(((halfW * 2) / Math.max(1, pc.w)) * 1000) / 1000;
+        const pEst = origPc.pitch > 10 ? origPc.pitch : Math.max(24, pc.w / 10);
+        nextDivs[targetIdx].spanLanes = Math.max(1, Math.min(6, Math.round((halfW * 2) / Math.max(12, pEst))));
       } else {
-        const estTotal = orig.roles && orig.roles.length >= 3 ? orig.roles.length
-          : Math.max(3, b.leftLaneCount ? b.leftLaneCount * 2 + 1 : (App.S && App.S.defaultLaneCount ? App.S.defaultLaneCount * 2 + 1 : Math.round(pc.w / Math.max(20, orig.pitch || 80)) || 9));
-        b.dividerLane = Math.max(2, Math.min(estTotal - 1, Math.round(frac * estTotal + 0.5)));
-        if (b.leftLaneCount > 0 && !b.rightLaneCount) b.leftLaneCount = b.dividerLane - 1;
+        const lo = targetIdx > 0 ? nextDivs[targetIdx - 1].frac + 0.06 : 0.07;
+        const hi = targetIdx < nextDivs.length - 1 ? nextDivs[targetIdx + 1].frac - 0.06 : 0.93;
+        const frac = Math.round(Math.max(lo, Math.min(hi, u / Math.max(1, pc.w) + 0.5)) * 1000) / 1000;
+        nextDivs[targetIdx].frac = frac;
+        nextDivs[targetIdx].pinnedFrac = true;
+        if (nextDivs.length === 1) {
+          const span = nextDivs[0].spanLanes || 1;
+          if (nextSegs[0]?.lanes > 0 && nextSegs[1]?.lanes > 0) {
+            const totalSlots = nextSegs[0].lanes + span + nextSegs[1].lanes;
+            const nextLeft = Math.max(1, Math.min(totalSlots - span - 1, Math.round(frac * totalSlots - span * 0.5)));
+            nextSegs[0].lanes = nextLeft;
+            nextSegs[1].lanes = totalSlots - span - nextLeft;
+            nextDivs[0].lane = nextLeft + 1;
+          } else {
+            const estTotal = origPc.roles && origPc.roles.length >= 3 ? origPc.roles.length
+              : Math.max(3, nextSegs[0]?.lanes ? nextSegs[0].lanes * 2 + 1 : (App.S && App.S.defaultLaneCount ? App.S.defaultLaneCount * 2 + 1 : Math.round(pc.w / Math.max(20, origPc.pitch || 80)) || 9));
+            nextDivs[0].lane = Math.max(2, Math.min(estTotal - 1, Math.round(frac * estTotal + 0.5)));
+            if (nextSegs[0]?.lanes > 0 && !nextSegs[1]?.lanes) nextSegs[0].lanes = Math.max(1, nextDivs[0].lane - 1);
+          }
+        } else {
+          nextDivs[targetIdx].lane = null;
+        }
       }
+      App.selPiece = origPc.id;
+      App.setPieceSplit(b, origPc, { dividers: nextDivs, segments: nextSegs });
+      if (e && e.shiftKey) App.syncPieceSplitToAligned(b, origPc);
       if (G.UI && G.UI.syncPieceSplitInputs) G.UI.syncPieceSplitInputs();
       return;
     }
@@ -686,8 +780,8 @@
     App.selectBoxes(ids);
   }
   const CURSORS = { nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize' };
-  const cursorFor = h => (!h ? 'default' : h.type === 'resize' || h.type === 'pcsize' ? CURSORS[h.k] : h.type === 'mark' ? 'ns-resize' : h.type === 'lane' || h.type === 'pcdiv' ? 'ew-resize'
-    : h.type === 'move' || h.type === 'align' || h.type === 'pcmove' ? 'move' : h.type === 'lanechip' || h.type === 'pcrot' || h.type === 'rotate' ? 'pointer'
+  const cursorFor = h => (!h ? 'default' : h.type === 'resize' || h.type === 'pcsize' ? CURSORS[h.k] : h.type === 'mark' ? 'ns-resize' : h.type === 'lane' || h.type === 'pcdiv' || h.type === 'pcdivw' ? 'ew-resize'
+    : h.type === 'move' || h.type === 'align' || h.type === 'pcmove' ? 'move' : h.type === 'lanechip' || h.type === 'pcrot' || h.type === 'rotate' || h.type === 'pcdivdel' || h.type === 'pcdivadd' || h.type === 'pcsegcol' ? 'pointer'
     : h.type === 'newmark' || h.type === 'mode' || h.type === 'pcnew' ? 'crosshair' : App.mode ? 'crosshair' : 'grab');
 
   cv.addEventListener('mousedown', e => {
@@ -716,7 +810,37 @@
       cv.style.cursor='crosshair';e.preventDefault();return;
     }
     if (/^pc/.test(h.type)) {
-      pedit.sel = h.pc ? h.pc.id : null;
+      pedit.sel = h.pc ? h.pc.id : pedit.sel;
+      if (pedit.sel) App.selPiece = pedit.sel;
+      if (h.type === 'pcdivadd' && b && h.pc) {
+        App.addPieceDivider(b, h.pc.id);
+        App.commit();
+        if (G.UI?.syncPieceSplitInputs) G.UI.syncPieceSplitInputs();
+        draw(); e.preventDefault();
+        return;
+      }
+      if (h.type === 'pcdivdel' && b && h.pc) {
+        App.removePieceDivider(b, h.pc.id, h.divId ?? h.divIdx);
+        App.commit();
+        if (G.UI?.syncPieceSplitInputs) G.UI.syncPieceSplitInputs();
+        draw(); e.preventDefault();
+        return;
+      }
+      if (h.type === 'pcsegcol' && b && h.pc) {
+        const origPc = App.piece(b, h.pc.id) || h.pc;
+        const sp = App.effectivePieceSplit(b, origPc);
+        const maxCycle = Math.max(2, sp.segments.length + 1, App.layoutColumns().length + 1, ...b.pieces.flatMap(p => App.effectivePieceSplit(b, p).segments.map(s => s.col || 1)));
+        const nextSegs = JSON.parse(JSON.stringify(sp.segments));
+        if (nextSegs[h.segIdx]) {
+          nextSegs[h.segIdx].col = ((nextSegs[h.segIdx].col || 1) % Math.min(8, maxCycle)) + 1;
+          App.setPieceSplit(b, origPc, { dividers: sp.dividers, segments: nextSegs });
+          App.commit();
+          if (G.UI?.syncPieceSplitInputs) G.UI.syncPieceSplitInputs();
+        }
+        draw(); e.preventDefault();
+        return;
+      }
+      if (G.UI?.syncPieceSplitInputs) G.UI.syncPieceSplitInputs();
       drag = { h, sx, sy, p0: p, orig: h.pc ? Object.assign({}, h.pc) : null, moved: false };
       cv.style.cursor = cursorFor(h); draw(); e.preventDefault();
       return;
@@ -857,7 +981,7 @@
       return;
     }
     if (d.h.type === 'align') { if (d.moved) alignCommit(); return; }
-    if (d.h.type === 'pcdiv') {
+    if (d.h.type === 'pcdiv' || d.h.type === 'pcdivw') {
       if (d.moved) App.commit();
       draw();
       return;
@@ -1006,12 +1130,37 @@
   const probePieces = () => (pedit ? pedit.pcs.map(pc => ({ id: pc.id, letter: pc.letter, c: toScr(pc.cx, pc.cy), angle: pc.angle, w: pc.w, h: pc.h, handles: pc.id === pedit.sel ? Object.fromEntries(pieceHandles(pc).map(hd => [hd.k, [hd.x, hd.y]])) : null })) : null);
   const probeDivider = () => {
     const b = App.blot(App.viewBlot), pcs = editing() ? pedit.pcs : (b && b.pieces) || [];
+    return pcs.flatMap(pc => {
+      const lay = b && pieceSplitLayout(b, pc);
+      if (!lay || !lay.dividers.length) return [];
+      return lay.dividers.map(g => ({
+        id: pc.id,
+        divId: g.id,
+        divIndex: g.idx,
+        letter: pc.letter,
+        frac: g.frac,
+        spanLanes: g.spanLanes,
+        widthFrac: g.widthFrac,
+        pill: [g.pill.x + (g.delBox ? (g.pill.w - g.delBox.w) / 2 : g.pill.w / 2), g.pill.y + g.pill.h / 2],
+        del: g.delBox ? [g.delBox.x + g.delBox.w / 2, g.delBox.y + g.delBox.h / 2] : null,
+        mid: [(g.top.x + g.bot.x) / 2, (g.top.y + g.bot.y) / 2],
+        rightEdge: [(g.rTop.x + g.rBot.x) / 2, (g.rTop.y + g.rBot.y) / 2]
+      }));
+    });
+  };
+  const probePieceSegments = () => {
+    const b = App.blot(App.viewBlot), pcs = editing() ? pedit.pcs : (b && b.pieces) || [];
     return pcs.map(pc => {
-      const g = b && dividerGeom(b, pc);
-      return g && { id: pc.id, letter: pc.letter, frac: g.frac, pill: [g.pill.x + g.pill.w / 2, g.pill.y + g.pill.h / 2], mid: [(g.top.x + g.bot.x) / 2, (g.top.y + g.bot.y) / 2] };
+      const lay = b && pieceSplitLayout(b, pc);
+      return lay && {
+        id: pc.id,
+        letter: pc.letter,
+        addPill: lay.addPill ? [lay.addPill.x + lay.addPill.w / 2, lay.addPill.y + lay.addPill.h / 2] : null,
+        segments: lay.segments.map(s => ({ idx: s.idx, col: s.col, lanes: s.lanes, label: s.label, pill: [s.box.x + s.box.w / 2, s.box.y + s.box.h / 2] }))
+      };
     }).filter(Boolean);
   };
   const probeCapsules = () => lastCapsules.slice();
-  G.View = { draw, fitFull, fitRow, fitPiece, resize, curImage, dispCanvas, probe, probeMarks, probePieces, probeDivider, probeCapsules, scrOf, toScr, probeScale: () => view.s, hitAt: hitTest, alignStart, alignEnd,
+  G.View = { draw, fitFull, fitRow, fitPiece, resize, curImage, dispCanvas, probe, probeMarks, probePieces, probeDivider, probePieceSegments, probeCapsules, selectPiece: id => { if (pedit) pedit.sel = id; App.selPiece = id; draw(); }, scrOf, toScr, probeScale: () => view.s, hitAt: hitTest, alignStart, alignEnd,
     alignLive: () => align && Object.assign({}, align.T), piecesStart, piecesEnd, piecesDirty: () => !!pedit?.changed, piecesSel: () => pedit && pedit.pcs.find(p => p.id === pedit.sel) };
 })(window);

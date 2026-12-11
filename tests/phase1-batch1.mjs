@@ -482,6 +482,441 @@ export async function batch1Checks(browser, base) {
       assert(exported.json.columns[0].rows[0].warningFlags.some(f => f.includes('target_saturated')));
       assert.match(exported.copiedMethods, /per user setting, saturated lanes were included in group summaries/);
       assert.equal(exported.restoredIncludeSat, true);
+      await page.click('#qBack');
+    });
+
+    // 5. Multi-Marker (M1 skipping 2 adjacent Marker lanes + M2) -> 3 side-by-side columns & blank regional segment skipped
+    await check('multiple internal Markers (including double-Marker skip width) split into 3 columns without ghost boxes on blank segments', async () => {
+      const multi = await page.evaluate(async () => {
+        const W = 1220, H = 340;
+        // Layout on one wide strip (x = 50..1170):
+        // Seg 1 (4 lanes): 100, 165, 230, 295
+        // M1 (2 adjacent Marker lanes!): 365, 430 (center ~ 397.5, frac ~ (397.5 - 50)/1120 = 0.310)
+        // Seg 2 (5 lanes): 500, 565, 630, 695, 760
+        // M2 (1 Marker lane): 830 (frac ~ (830 - 50)/1120 = 0.696)
+        // Seg 3 (3 lanes): 900, 965, 1030
+        const seg1 = [100, 165, 230, 295];
+        const m1 = [365, 430];
+        const seg2 = [500, 565, 630, 695, 760];
+        const m2 = [830];
+        const seg3 = [900, 965, 1030];
+
+        const white = new Float32Array(W * H).fill(0.14);
+        for (let y = 36; y < 304; y++) for (let x = 50; x < 1170; x++) white[y * W + x] = 0.85;
+        // Dark prestained marker bands in M1 (2 lanes) and M2 (1 lane)
+        for (const mx of [...m1, ...m2]) {
+          for (const my of [75, 115, 160, 215, 265]) {
+            for (let dy = -4; dy <= 4; dy++) for (let dx = -15; dx <= 15; dx++) {
+              white[(my + dy) * W + (mx + dx)] = 0.25;
+            }
+          }
+        }
+        const chemi = new Float32Array(W * H).fill(0.03);
+        const putBand = (cx, cy, amp) => {
+          for (let dy = -16; dy <= 16; dy++) for (let dx = -24; dx <= 24; dx++) {
+            const xx = cx + dx, yy = cy + dy;
+            if (xx >= 0 && xx < W && yy >= 0 && yy < H) {
+              chemi[yy * W + xx] = Math.min(1, chemi[yy * W + xx] + amp * Math.exp(-((dx / 16) ** 6) - ((dy / 5.5) ** 2)));
+            }
+          }
+        };
+        // Top height (y = 105): regional incubation — bands ONLY in Seg 1 (4 lanes) and Seg 3 (3 lanes), Seg 2 is completely blank!
+        // Plus glowing antibody-reactive bands inside BOTH M1 lanes and M2 to prove spanLanes=2 excludes both M1 lanes!
+        seg1.forEach((cx, i) => putBand(cx, 105, 0.42 + 0.04 * i));
+        m1.forEach(cx => putBand(cx, 105, 0.55));
+        m2.forEach(cx => putBand(cx, 105, 0.55));
+        seg3.forEach((cx, i) => putBand(cx, 105, 0.38 + 0.05 * i));
+
+        // Bottom height (y = 235, full-width loading control): bands in ALL 3 segments (4 + 5 + 3) + M1 + M2
+        seg1.forEach(cx => putBand(cx, 235, 0.50));
+        m1.forEach(cx => putBand(cx, 235, 0.52));
+        seg2.forEach(cx => putBand(cx, 235, 0.48));
+        m2.forEach(cx => putBand(cx, 235, 0.52));
+        seg3.forEach(cx => putBand(cx, 235, 0.49));
+
+        BApp.S = null; BApp.images.clear(); BApp.analysis = {}; BApp.hist = []; BApp.future = [];
+        await BApp.addFiles([
+          { name: 'wide_white.tif', buffer: WBDemo.encodeTiff16({ width: W, height: H, data: white }) },
+          { name: 'wide_chemi_1s.tif', buffer: WBDemo.encodeTiff16({ width: W, height: H, data: chemi }) }
+        ]);
+        BApp.S.step = 2; await BApp.ensurePrepared();
+        const b = BApp.S.blots[0], pc = b.pieces[0];
+        const frac1 = (397.5 - (pc.cx - pc.w / 2)) / pc.w;
+        const frac2 = (830 - (pc.cx - pc.w / 2)) / pc.w;
+        BApp.setPieceSplit(b, pc, {
+          dividers: [
+            { id: 'm1', frac: frac1, spanLanes: 2, pinnedFrac: true },
+            { id: 'm2', frac: frac2, spanLanes: 1, pinnedFrac: true }
+          ],
+          segments: [
+            { col: 1, lanes: 4 },
+            { col: 2, lanes: 5 },
+            { col: 3, lanes: 3 }
+          ]
+        });
+        UI.openStep(2);
+        BApp.makeBoxes();
+        BApp.commit();
+        const cols = BApp.layoutColumns();
+        return {
+          colCount: cols.length,
+          perCol: cols.map(c => ({
+            id: c.id,
+            range: BApp.columnData(c.id).range,
+            rows: BApp.rowsInColumn(c.id).map(r => ({
+              lanes: r.segs[0].lanes.length,
+              vc: Math.round(r.segs[0].vc),
+              x0: Math.round(pc.cx + r.segs[0].x0),
+              x1: Math.round(pc.cx + r.segs[0].x1)
+            }))
+          }))
+        };
+      });
+      assert.equal(multi.colCount, 3, JSON.stringify(multi));
+      // Column 1: 2 rows (top + bottom), each 4 lanes, right edge strictly left of M1 (365)
+      assert.equal(multi.perCol[0].rows.length, 2);
+      assert.deepEqual(multi.perCol[0].rows.map(r => r.lanes), [4, 4]);
+      assert(multi.perCol[0].rows.every(r => r.x1 < 355), `M1 excluded from Col 1: ${JSON.stringify(multi.perCol[0])}`);
+      // Column 2: ONLY 1 row (bottom 5 lanes — blank top segment created NO ghost box!), left edge strictly right of M1b (430)
+      assert.equal(multi.perCol[1].rows.length, 1, `blank middle top segment must not spawn a ghost box: ${JSON.stringify(multi.perCol[1])}`);
+      assert.equal(multi.perCol[1].rows[0].lanes, 5);
+      assert(multi.perCol[1].rows[0].x0 > 445 && multi.perCol[1].rows[0].x1 < 815, JSON.stringify(multi.perCol[1]));
+      // Column 3: 2 rows (top + bottom), each 3 lanes, left edge strictly right of M2 (830)
+      assert.equal(multi.perCol[2].rows.length, 2);
+      assert.deepEqual(multi.perCol[2].rows.map(r => r.lanes), [3, 3]);
+      assert(multi.perCol[2].rows.every(r => r.x0 > 845), JSON.stringify(multi.perCol[2]));
+    });
+
+    // 6. T-shaped half-cut membrane + unequal strip Image-X sync + per-column independent quantitative loading control
+    await check('T-shaped half-cut membrane routes top short strips and split bottom GAPDH into 2 columns with per-column quant controls', async () => {
+      const tShape = await page.evaluate(async () => {
+        const W = 940, H = 420;
+        // Top-left short strip A (x = 70..460, y = 40..180): 6 lanes at 110, 172, 234, 296, 358, 420 (Antibody X)
+        // Top-right short strip B (x = 560..830, y = 40..180): 4 lanes at 605, 667, 729, 791 (Antibody Y)
+        // Bottom full-width uncut strip C (x = 70..830, y = 230..380): 6 left lanes + Marker at 512 + 4 right lanes (GAPDH)
+        const leftXs = [110, 172, 234, 296, 358, 420];
+        const markerX = 512;
+        const rightXs = [605, 667, 729, 791];
+
+        const white = new Float32Array(W * H).fill(0.12);
+        const fillRect = (x0, x1, y0, y1, val) => {
+          for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) white[y * W + x] = val;
+        };
+        fillRect(70, 462, 42, 182, 0.85);   // Strip A (top-left short)
+        fillRect(562, 832, 42, 182, 0.85);  // Strip B (top-right short)
+        fillRect(70, 832, 232, 378, 0.85);  // Strip C (bottom uncut full-width GAPDH)
+        for (const my of [255, 295, 345]) fillRect(markerX - 14, markerX + 14, my - 4, my + 4, 0.24);
+
+        const chemi = new Float32Array(W * H).fill(0.03);
+        const putBand = (cx, cy, amp) => {
+          for (let dy = -16; dy <= 16; dy++) for (let dx = -22; dx <= 22; dx++) {
+            const xx = cx + dx, yy = cy + dy;
+            if (xx >= 0 && xx < W && yy >= 0 && yy < H) {
+              chemi[yy * W + xx] = Math.min(0.95, chemi[yy * W + xx] + amp * Math.exp(-((dx / 15) ** 6) - ((dy / 5.5) ** 2)));
+            }
+          }
+        };
+        // Top-left Antibody X (6 lanes: monotonic rising 0.15 -> 0.45)
+        leftXs.forEach((cx, i) => putBand(cx, 112, 0.15 + i * 0.06));
+        // Top-right Antibody Y (4 lanes: monotonic falling 0.54 -> 0.18)
+        rightXs.forEach((cx, i) => putBand(cx, 112, 0.54 - i * 0.12));
+        // Bottom full-width GAPDH: Left 6 lanes all ~ 0.30; Right 4 lanes all ~ 0.60 (2x stronger than left!)
+        // If Col 2 mistakenly divided by Col 1's GAPDH (0.30) instead of Col 2's GAPDH (0.60), ratios would be off by 2x!
+        leftXs.forEach(cx => putBand(cx, 305, 0.30));
+        rightXs.forEach(cx => putBand(cx, 305, 0.60));
+
+        BApp.S = null; BApp.images.clear(); BApp.analysis = {}; BApp.hist = []; BApp.future = [];
+        await BApp.addFiles([
+          { name: 'tshape_white.tif', buffer: WBDemo.encodeTiff16({ width: W, height: H, data: white }) },
+          { name: 'tshape_chemi_1s.tif', buffer: WBDemo.encodeTiff16({ width: W, height: H, data: chemi }) }
+        ]);
+        BApp.S.step = 2; await BApp.ensurePrepared();
+        const b = BApp.S.blots[0];
+        // Identify the 3 detected strips: full-width bottom strip, top-left short strip, top-right short strip
+        const fullPc = b.pieces.slice().sort((a, c) => c.w - a.w)[0];
+        const shortLeft = b.pieces.find(p => p.id !== fullPc.id && p.cx < 400);
+        const shortRight = b.pieces.find(p => p.id !== fullPc.id && p.cx > 500);
+
+        // Place M divider ONLY on bottom full-width strip C, then sync by true Image-X!
+        const fracFull = (markerX - (fullPc.cx - fullPc.w / 2)) / fullPc.w;
+        BApp.setPieceSplit(b, fullPc, {
+          dividers: [{ id: 'mc', frac: fracFull, spanLanes: 1, pinnedFrac: true }],
+          segments: [{ col: 1, lanes: 6 }, { col: 2, lanes: 4 }]
+        });
+        // Before sync: shortRight is still default col 1 with 0 dividers
+        const shortRightBeforeSync = BApp.effectivePieceSplit(b, shortRight);
+        const syncedCount = BApp.syncPieceSplitToAligned(b, fullPc);
+        const shortLeftAfterSync = BApp.effectivePieceSplit(b, shortLeft);
+        const shortRightAfterSync = BApp.effectivePieceSplit(b, shortRight);
+
+        BApp.makeBoxes();
+        const cols = BApp.layoutColumns();
+        const col1Rows = BApp.rowsInColumn(cols[0].id);
+        const col2Rows = cols[1] ? BApp.rowsInColumn(cols[1].id) : [];
+        col1Rows[0].name = 'Antibody-X';
+        col1Rows[1].name = 'GAPDH';
+        col2Rows[0].name = 'Antibody-Y';
+        col2Rows[1].name = 'GAPDH';
+        BApp.S.step = 5;
+        BApp.commit();
+        UI.openStep(5);
+
+        return {
+          pieceCount: b.pieces.length,
+          syncedCount,
+          shortRightBeforeCol: shortRightBeforeSync.segments[0].col,
+          shortLeftAfter: { divs: shortLeftAfterSync.dividers.length, col: shortLeftAfterSync.segments[0].col },
+          shortRightAfter: { divs: shortRightAfterSync.dividers.length, col: shortRightAfterSync.segments[0].col },
+          colCount: cols.length,
+          col1Summary: col1Rows.map(r => ({ name: r.name, lanes: r.segs[0].lanes.length })),
+          col2Summary: col2Rows.map(r => ({ name: r.name, lanes: r.segs[0].lanes.length })),
+          col1Ids: col1Rows.map(r => r.id),
+          col2Ids: col2Rows.map(r => r.id)
+        };
+      });
+
+      assert.equal(tShape.pieceCount, 3);
+      assert.equal(tShape.shortRightBeforeCol, 1);
+      assert.equal(tShape.syncedCount, 2);
+      assert.deepEqual(tShape.shortLeftAfter, { divs: 0, col: 1 }, 'top-left short strip stays unsplit in Col 1');
+      assert.deepEqual(tShape.shortRightAfter, { divs: 0, col: 2 }, 'top-right short strip auto-routes unsplit to Col 2 via true Image-X sync');
+      assert.equal(tShape.colCount, 2);
+      assert.deepEqual(tShape.col1Summary, [{ name: 'Antibody-X', lanes: 6 }, { name: 'GAPDH', lanes: 6 }]);
+      assert.deepEqual(tShape.col2Summary, [{ name: 'Antibody-Y', lanes: 4 }, { name: 'GAPDH', lanes: 4 }]);
+
+      // Open Quantification Workspace and click 1-click per-column loading-control matcher!
+      await page.click('#btnQuantOpen');
+      assert(await page.locator('#qAutoMatchColControls').isVisible());
+      await page.click('#qAutoMatchColControls');
+
+      const quantCheck = await page.evaluate(({ col1Ids, col2Ids }) => {
+        const s = BApp.quantSettings();
+        const blocks = BApp.quantData();
+        const b1Target = blocks[0].rows.find(x => x.row.id === col1Ids[0]);
+        const b1Ctrl = blocks[0].rows.find(x => x.row.id === col1Ids[1]);
+        const b2Target = blocks[1].rows.find(x => x.row.id === col2Ids[0]);
+        const b2Ctrl = blocks[1].rows.find(x => x.row.id === col2Ids[1]);
+        return {
+          scope: s.controlScope,
+          colCtrls: s.columnControls,
+          b1ControlUsed: b1Target.control,
+          b2ControlUsed: b2Target.control,
+          b1CtrlIsControl: b1Ctrl.isControl,
+          b2CtrlIsControl: b2Ctrl.isControl,
+          b1Denom0: b1Target.denom[0],
+          b1CtrlVol0: b1Ctrl.d[0].volume,
+          b2Denom0: b2Target.denom[0],
+          b2CtrlVol0: b2Ctrl.d[0].volume,
+          b2Ratios: b2Target.norm
+        };
+      }, tShape);
+
+      assert.equal(quantCheck.scope, 'per-column');
+      assert.equal(quantCheck.b1ControlUsed, tShape.col1Ids[1]);
+      assert.equal(quantCheck.b2ControlUsed, tShape.col2Ids[1]);
+      assert.equal(quantCheck.b1CtrlIsControl, true);
+      assert.equal(quantCheck.b2CtrlIsControl, true);
+      assert(Math.abs(quantCheck.b1Denom0 - quantCheck.b1CtrlVol0) < 1e-6);
+      assert(Math.abs(quantCheck.b2Denom0 - quantCheck.b2CtrlVol0) < 1e-6, 'Col 2 divides by its own Right-GAPDH (~2x stronger), not Col 1 Left-GAPDH');
+      assert(quantCheck.b2Denom0 > quantCheck.b1Denom0 * 1.7, JSON.stringify(quantCheck));
+      assert.equal(quantCheck.b2Ratios.length, 4);
+      assert(quantCheck.b2Ratios[0] > quantCheck.b2Ratios[3], 'monotonic falling Antibody-Y ratios preserved');
+
+      await page.click('#qBack');
+    });
+
+    // 7. Multi-view (2 image groups) + Step 3 post-hoc single-row split (splitRowToColumns) with single Ctrl+Z undo
+    await check('multi-view side-by-side strips and Step 3 post-hoc single-box split merge cleanly into columns with single undo', async () => {
+      const postHoc = await page.evaluate(async () => {
+        const W = 880, H = 260;
+        // Group 1 (View 1): two side-by-side cut short strips (5 lanes left + 4 lanes right)
+        const w1 = new Float32Array(W * H).fill(0.12);
+        for (let y = 40; y < 210; y++) {
+          for (let x = 60; x < 395; x++) w1[y * W + x] = 0.85;
+          for (let x = 490; x < 770; x++) w1[y * W + x] = 0.85;
+        }
+        for (const my of [75, 125, 175]) {
+          for (let dy = -3; dy <= 3; dy++) for (let dx = -10; dx <= 10; dx++) w1[(my + dy) * W + (78 + dx)] = 0.24;
+        }
+        const c1 = new Float32Array(W * H).fill(0.03);
+        const put = (arr, cx, cy, amp) => {
+          for (let dy = -15; dy <= 15; dy++) for (let dx = -20; dx <= 20; dx++) {
+            arr[(cy + dy) * W + (cx + dx)] = Math.min(0.95, arr[(cy + dy) * W + (cx + dx)] + amp * Math.exp(-((dx / 14) ** 6) - ((dy / 5.5) ** 2)));
+          }
+        };
+        [95, 160, 225, 290, 355].forEach(cx => put(c1, cx, 125, 0.42));
+        [525, 590, 655, 720].forEach(cx => put(c1, cx, 125, 0.45));
+
+        // Group 2 (View 2, stripped & reprobed uncut 10-lane strip: 5 lanes + glowing M at lane 6 + 4 lanes, NOT split in Step 2!)
+        const H2 = 280;
+        const w2 = new Float32Array(W * H2).fill(0.12);
+        for (let y = 45; y < 225; y++) for (let x = 60; x < 730; x++) w2[y * W + x] = 0.86;
+        for (const my of [75, 130, 195]) {
+          for (let dy = -4; dy <= 4; dy++) for (let dx = -10; dx <= 10; dx++) w2[(my + dy) * W + (420 + dx)] = 0.28;
+        }
+        const c2 = new Float32Array(W * H2).fill(0.03);
+        [95, 160, 225, 290, 355, 420, 485, 550, 615, 680].forEach(cx => put(c2, cx, 135, 0.48));
+
+        BApp.S = null; BApp.images.clear(); BApp.analysis = {}; BApp.hist = []; BApp.future = [];
+        await BApp.addFiles([
+          { name: 'view1_white.tif', buffer: WBDemo.encodeTiff16({ width: W, height: H, data: w1 }) },
+          { name: 'view1_chemi_1s.tif', buffer: WBDemo.encodeTiff16({ width: W, height: H, data: c1 }) },
+          { name: 'view2_strip_white.tif', buffer: WBDemo.encodeTiff16({ width: W, height: H2, data: w2 }) },
+          { name: 'view2_strip_chemi_1s.tif', buffer: WBDemo.encodeTiff16({ width: W, height: H2, data: c2 }) }
+        ]);
+        // Ensure 2 separate image groups (views) with their respective chemi + white-light pair
+        if (BApp.S.blots.length === 1) {
+          const ids2 = [...BApp.images.values()].filter(r => r.name.startsWith('view2_')).map(r => r.id);
+          BApp.moveImages(ids2, 'new');
+        }
+        BApp.S.step = 2; await BApp.ensurePrepared();
+        // Auto-column side-by-side short strips in View 1; leave View 2 completely unsplit in Step 2!
+        const assignedSide = BApp.autoAssignSideBySidePieces(BApp.S.blots[0]);
+        const b0Splits = BApp.S.blots[0].pieces.map(p => ({ w: p.w, cx: p.cx, split: BApp.effectivePieceSplit(BApp.S.blots[0], p) }));
+        BApp.makeBoxes();
+        BApp.commit();
+        const colsAfterMake = BApp.layoutColumns().map(c => ({ id: c.id, rows: BApp.rowsInColumn(c.id).map(r => ({ blot: r.blot, lanes: r.segs[0].lanes.length, tcol: r.targetColumnIndex })) }));
+        UI.openStep(3);
+        const g2Row = BApp.S.rows.find(r => r.blot === BApp.S.blots[1].id);
+        // Ensure 10-lane lattice on View 2 uncut row so lane 6 is the internal Marker lane
+        BApp.evenBox(g2Row, g2Row.segs[0], 10);
+        g2Row.name = 'Stripped-GAPDH';
+        BApp.selRow = g2Row.id;
+        BApp.commit();
+        return { g2RowId: g2Row.id, beforeRows: BApp.S.rows.length, assignedSide, b0Splits, colsAfterMake };
+      });
+
+      assert.equal(postHoc.assignedSide, 2, JSON.stringify(postHoc));
+
+      // Use Step 3 UI button [data-act="splitcols"] -> popover -> split at lane 6!
+      await page.click('#rowList .row-item.sel [data-act="splitcols"], #rowList [data-act="splitcols"]');
+      await page.fill('#splitRowLanesInput', '6');
+      await page.click('#splitRowApply');
+
+      const afterPostHoc = await page.evaluate(() => {
+        const cols = BApp.layoutColumns();
+        return {
+          colCount: cols.length,
+          col1: BApp.rowsInColumn(cols[0].id).map(r => ({ name: r.name, lanes: r.segs[0].lanes.length })),
+          col2: BApp.rowsInColumn(cols[1].id).map(r => ({ name: r.name, lanes: r.segs[0].lanes.length }))
+        };
+      });
+      assert.equal(afterPostHoc.colCount, 2, `colCount: ${JSON.stringify(afterPostHoc)}`);
+      assert.equal(afterPostHoc.col1.length, 2, `col1: ${JSON.stringify(afterPostHoc)}`);
+      assert.equal(afterPostHoc.col2.length, 2, `col2: ${JSON.stringify(afterPostHoc)}`);
+      assert.deepEqual(afterPostHoc.col1.map(r => r.lanes), [5, 5]);
+      assert.deepEqual(afterPostHoc.col2.map(r => r.lanes), [4, 4]);
+      assert.equal(afterPostHoc.col2[1].name, 'Stripped-GAPDH');
+
+      // Single Ctrl+Z restores the unsplit 10-lane row in View 2!
+      await page.click('#btnUndo');
+      const undoneCount = await page.evaluate(id => BApp.row(id)?.segs[0]?.lanes.length, postHoc.g2RowId);
+      assert.equal(undoneCount, 10);
+    });
+
+    // 8. Custom Protein Name Library (rich runs + weight, quick chips auto-advance, whole-column panel save/apply/undo, IndexedDB & backup)
+    await check('custom protein library saves formatted names and whole-column panels across tabs with single-step undo and bilingual UI', async () => {
+      await page.evaluate(() => {
+        BApp.S.step = 5;
+        BApp.activeColumn = 'main';
+        BApp.commit();
+        UI.openStep(5);
+      });
+      const col1RowIds = await page.evaluate(() => BApp.rowsInColumn('main').filter(r => !r.hidden).map(r => r.id));
+      assert(col1RowIds.length >= 2);
+
+      // Open floating protein-name editor on first row in main column, format rich text + weight, save to library
+      await page.evaluate(id => UI.openEd('rowname', id), col1RowIds[0]);
+      assert(await page.locator('#protQuickBar').isVisible());
+      await page.fill('#floatEd', 'p-AKT S473');
+      await page.evaluate(() => {
+        const box = document.getElementById('floatEd');
+        box.focus();
+        box.setSelectionRange(6, 10); // 'S473' -> superscript
+      });
+      await page.click('#fedBar button[data-format="sup"]');
+      await page.selectOption('#fedWeight', '600');
+      await page.click('#btnSaveProtName');
+      await page.keyboard.press('Enter'); // commits row 0 and auto-opens row 1!
+
+      // Now row 1 is open: type & save second protein, then test clicking a saved chip!
+      await page.fill('#floatEd', 'Total AKT');
+      await page.click('#btnSaveProtName');
+      await page.keyboard.press('Escape');
+
+      // Click row 1 again and click the saved '★ Total AKT' chip in #protQuickBar
+      await page.evaluate(id => UI.openEd('rowname', id), col1RowIds[1]);
+      await page.click('#protQuickBar .prot-chip:has-text("Total AKT")');
+
+      // Open Protein Library dialog from #btnProteinLibrary, save current column as a panel
+      assert(await page.locator('#btnProteinLibrary').isVisible());
+      await page.click('#btnProteinLibrary');
+      assert(await page.locator('#proteinLibDlg').isVisible());
+      await page.fill('#protPanelTitle', 'AKT Signaling Panel');
+      await page.click('#btnSaveCurrentPanel');
+
+      // Bilingual check inside #proteinLibDlg and toolbar buttons (EN -> ZH -> EN)
+      await page.evaluate(() => I18N.set('zh'));
+      assert.match(await page.locator('#proteinLibDlg').innerText(), /整套蛋白组合/);
+      assert.equal(await page.locator('#btnProteinLibrary').innerText(), '蛋白词库 ▾');
+      assert.equal(await page.locator('#btnUnifyHeightFig').innerText(), '统一框高');
+      await page.evaluate(() => I18N.set('en'));
+      assert(!/[\u4e00-\u9fff]/.test(await page.locator('#proteinLibDlg').innerText()));
+      assert.equal(await page.locator('#btnProteinLibrary').innerText(), 'Protein names ▾');
+      assert.equal(await page.locator('#btnUnifyHeightFig').innerText(), 'Uniform height');
+      await page.click('#protDlgDone');
+
+      // Clear row names & formatting, then re-apply panel in 1 click and test 1-step Ctrl+Z undo!
+      const beforeApplyExposure = await page.evaluate(() => {
+        const vis = BApp.rowsInColumn('main').filter(r => !r.hidden);
+        vis.forEach(r => { r.name = ''; delete r.nameRuns; delete r.weight; });
+        BApp.commit();
+        return vis.map(r => r.img);
+      });
+
+      await page.click('#btnProteinLibraryStep5');
+      await page.click('#proteinLibDlg [data-apply-panel]');
+
+      const afterPanel = await page.evaluate(() => {
+        const vis = BApp.rowsInColumn('main').filter(r => !r.hidden);
+        return {
+          names: vis.map(r => r.name),
+          runs0: vis[0].nameRuns,
+          weight0: vis[0].weight,
+          exposures: vis.map(r => r.img)
+        };
+      });
+      assert.equal(afterPanel.names[0], 'p-AKT S473');
+      assert.equal(afterPanel.names[1], 'Total AKT');
+      assert.equal(afterPanel.weight0, 600);
+      assert(Array.isArray(afterPanel.runs0) && afterPanel.runs0.some(r => r.script === 'sup' && r.text === 'S473'), JSON.stringify(afterPanel.runs0));
+      assert.deepEqual(afterPanel.exposures, beforeApplyExposure, 'applying a protein panel must never alter row exposures');
+
+      // Single Ctrl+Z undoes the whole panel application
+      await page.click('#btnUndo');
+      assert.deepEqual(await page.evaluate(() => BApp.rowsInColumn('main').filter(r => !r.hidden).map(r => r.name)), ['', '']);
+
+      // Persistence across closed tab even when localStorage copy is removed (IndexedDB durable catalog) + JSON backup round-trip
+      const backupJson = await page.evaluate(async () => {
+        await ProteinNames.flush();
+        const json = ProteinNames.exportBackupJson();
+        localStorage.removeItem('blotfig.proteinLibrary');
+        return json;
+      });
+      const other = await context.newPage();
+      await other.goto(`${base}/index.html?lang=en`);
+      await other.evaluate(() => ProteinNames.ready);
+      const persisted = await other.evaluate(() => ({
+        persistent: ProteinNames.persistent,
+        names: ProteinNames.custom(),
+        panels: ProteinNames.panels()
+      }));
+      assert.equal(persisted.persistent, true);
+      assert(persisted.names.some(n => n.name === 'p-AKT S473' && n.weight === 600 && Array.isArray(n.nameRuns)));
+      assert(persisted.panels.some(p => p.title === 'AKT Signaling Panel' && p.items.length === 2));
+      const imported = await other.evaluate(raw => ProteinNames.importBackupJson(raw), backupJson);
+      assert(imported.names >= 2 && imported.panels >= 1);
+      await other.close();
     });
 
     await check('Phase 1 Batch 1 suite ran with zero JavaScript page errors', async () => {

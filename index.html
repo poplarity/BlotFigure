@@ -133,21 +133,23 @@
                   <rect x="92" y="13" width="10" height="8" rx="1.5" fill="#0f766e"/>
                   <rect x="105" y="13" width="8" height="8" rx="1.5" fill="#0f766e"/>
                 </svg>
-                <strong data-en="Middle Marker splits left & right">中间有 Marker 分隔左右两半</strong>
-                <small data-en="Auto-split into two side-by-side columns">左右道数可不同，自动并列成两列</small>
+                <strong data-en="Internal Marker splits & columns">含中间 Marker 分隔 / 多列剪膜</strong>
+                <small data-en="1 or more Markers per strip; auto-route to columns">支持多 Marker、不等长/半截剪膜，自动分列</small>
               </button>
             </div>
+            <div class="piece-split-bar" id="pieceSplitBar"></div>
             <div class="lane-default" id="stripContinuousFields">
               <label for="defaultLanesBefore" data-en="Expected lanes per strip (optional)">每条膜预计几道（可选）</label>
               <div class="field inline"><input id="defaultLanesBefore" type="number" class="num" min="1" max="60" step="1" placeholder="自动" data-en-placeholder="Auto"><span class="hint" data-en="Leave blank for automatic counting">留空则按条带自动计数</span></div>
               <p class="hint" data-en="Each region keeps its own count (e.g. 8-lane and 4-lane regions can coexist). The reference only helps when bands are faint.">各区域独立计数（同图 8 道、4 道可并存）；仅在条带模糊时参考此值。</p>
             </div>
             <div class="lane-default split-fields hidden" id="stripSplitFields">
-              <div class="split-lane-grid">
+              <div class="split-lane-grid" id="singleSplitGrid">
                 <label for="leftLanesBefore"><span data-en="Left lanes">左侧样本道数</span><input id="leftLanesBefore" type="number" class="num" min="1" max="60" step="1" placeholder="自动" data-en-placeholder="Auto"></label>
                 <label for="dividerLane"><span data-en="Marker lane #">Marker 第几道</span><input id="dividerLane" type="number" min="1" max="61" step="1" class="num" placeholder="5"></label>
                 <label for="rightLanesBefore"><span data-en="Right lanes">右侧样本道数</span><input id="rightLanesBefore" type="number" class="num" min="1" max="60" step="1" placeholder="自动" data-en-placeholder="Auto"></label>
               </div>
+              <div id="multiSegmentBox" class="multi-segment-box"></div>
               <p class="split-preview-hint" id="dividerPreviewHint"></p>
             </div>
           </div>
@@ -518,6 +520,7 @@
 <script src="js/wbui.js"></script>
 <script src="js/wbextras.js"></script>
 <script src="js/wbformat.js"></script>
+<script src="js/wbproteins.js"></script>
 <script src="js/wbnote-ui.js"></script>
 <script src="js/support-config.js"></script>
 <script src="js/feedback.js"></script>

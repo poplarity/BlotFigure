@@ -925,3 +925,46 @@ button.pc-blot:focus-visible { outline:2px solid #2f6feb; outline-offset:2px; }
 .qstat-note.sat-in{color:#9a3412}
 .qd-line.qd-sat{color:#b45309}
 .qd-line.qd-weak{color:#64748b}
+
+/* Per-strip multi-divider & column routing controls (Step 2 & Step 3) */
+.piece-split-bar{margin-top:8px;padding:8px 9px;border:1px solid #dde3ed;border-radius:8px;background:#f8fafc;display:flex;flex-direction:column;gap:6px}
+.piece-split-bar:empty{display:none}
+.ps-chips{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.ps-chips-lbl{font-size:11.5px;color:#475569;font-weight:600;margin-right:2px}
+.ps-chip{border:1px solid #cbd5e1;background:#fff;color:#1e293b;border-radius:6px;padding:3px 8px;font-size:11.5px;line-height:1.3;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
+.ps-chip small{color:#64748b;font-size:10.5px}
+.ps-chip.on{border-color:#2563eb;background:#eff6ff;color:#1d4ed8;font-weight:600}
+.ps-chip.on small{color:#1e40af}
+.ps-actions{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.ps-actions select{width:auto;padding:2px 6px;font-size:12px;height:26px}
+.multi-segment-box{display:flex;flex-direction:column;gap:5px;margin-top:6px}
+.multi-segment-box:empty{display:none}
+.ms-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 7px;border-radius:6px;background:#fff;border:1px solid #e2e8f0;font-size:12px}
+.ms-row.ms-div{background:#fffbeb;border-color:#fde68a;color:#92400e}
+.ms-row b{min-width:44px;font-size:11.5px}
+.ms-row input.num{width:54px!important;padding:2px 5px;height:24px}
+.ms-row select{width:auto;padding:2px 5px;height:24px;font-size:11.5px}
+.ms-row .x{margin-left:auto;border:none;background:transparent;color:#b45309;font-size:14px;cursor:pointer;padding:0 4px;line-height:1}
+
+/* Quantitative per-column loading control switcher */
+.q-ctrl-scope{display:flex;gap:4px;margin-bottom:7px}
+.q-ctrl-scope button{flex:1;padding:4px 7px;font-size:11.5px;border:1px solid #cbd5e1;background:#f8fafc;border-radius:6px;cursor:pointer;color:#334155}
+.q-ctrl-scope button.on{background:#eff6ff;border-color:#2563eb;color:#1d4ed8;font-weight:600}
+.q-col-ctrls{display:flex;flex-direction:column;gap:6px}
+
+/* Custom protein name library & panel quick bar / popover */
+.prot-quick-bar{display:flex;flex-direction:column;gap:5px;margin-top:5px;padding-top:5px;border-top:1px solid rgba(148,163,184,0.3);max-width:420px}
+.prot-quick-top{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.prot-quick-chips{display:flex;flex-wrap:wrap;gap:4px;max-height:84px;overflow-y:auto}
+.prot-chip-wrap{display:inline-flex;align-items:center;border:1px solid #cbd5e1;border-radius:5px;background:#fff;overflow:hidden}
+.prot-chip-wrap.custom{border-color:#93c5fd;background:#eff6ff}
+.prot-chip{border:none;background:transparent;padding:2px 7px;font-size:11.5px;color:#1e293b;cursor:pointer;line-height:1.35}
+.prot-chip:hover{background:rgba(37,99,235,0.08)}
+.prot-chip-del{border:none;border-left:1px solid #dbeafe;background:transparent;color:#64748b;font-size:11px;padding:2px 5px;cursor:pointer;line-height:1}
+.prot-chip-del:hover{color:#dc2626;background:#fee2e2}
+.prot-lib-pop{width:340px;max-width:calc(100vw - 24px);display:flex;flex-direction:column;gap:8px}
+.prot-panel-list{display:flex;flex-direction:column;gap:5px;max-height:190px;overflow-y:auto}
+.prot-panel-card{display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid #e2e8f0;border-radius:7px;background:#f8fafc}
+.prot-panel-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.prot-panel-info b{font-size:12px;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prot-panel-info small{font-size:11px;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
