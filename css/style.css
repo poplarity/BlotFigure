@@ -905,11 +905,13 @@ button.pc-blot:focus-visible { outline:2px solid #2f6feb; outline-offset:2px; }
 .unify-h-btn:hover:not(:disabled){background:#e5effe;border-color:#5b8def}
 .box-selection-bar button.unify-sel-btn{background:#2563eb;color:#fff;border-color:#1d4ed8;font-weight:600}
 .box-selection-bar button.unify-sel-btn:hover{background:#1d4ed8}
-.unify-height-pop{min-width:250px;max-width:320px}
+.popover.pop-wide,.popover:has(.unify-height-pop){width:min(320px,calc(100vw - 16px));overflow-x:hidden;box-sizing:border-box}
+.unify-height-pop{width:100%;min-width:0;max-width:none;box-sizing:border-box}
 .unify-height-pop h4{margin:0 0 8px}
-.uh-group{display:flex;flex-direction:column;gap:5px;margin:8px 0;padding:8px 9px;border:1px solid var(--line,#dce3ec);border-radius:7px;background:#fafbfd}
+.uh-group{display:flex;flex-direction:column;gap:5px;margin:8px 0;padding:8px 9px;border:1px solid var(--line,#dce3ec);border-radius:7px;background:#fafbfd;box-sizing:border-box;min-width:0}
 .uh-title{font-size:11.5px;font-weight:600;color:var(--muted);margin-bottom:2px}
-.uh-opt{display:flex;align-items:center;gap:6px;font-size:12.5px;line-height:1.4;cursor:pointer}
+.uh-opt{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12.5px;line-height:1.4;cursor:pointer;min-width:0}
+.uh-opt>span{min-width:0;overflow-wrap:anywhere}
 .uh-opt input[type="radio"]{margin:0;flex:none}
 .uh-custom input.num{width:62px!important;padding:3px 6px}
 
@@ -968,3 +970,26 @@ button.pc-blot:focus-visible { outline:2px solid #2f6feb; outline-offset:2px; }
 .prot-panel-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .prot-panel-info b{font-size:12px;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .prot-panel-info small{font-size:11px;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Step 2 auto-detected internal Marker banner */
+.ps-auto-banner{display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:6px;background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;font-size:11.5px;line-height:1.4}
+
+/* Step 3 on-canvas floating toolbar for the selected protein box */
+.box-float-bar{position:absolute;z-index:12;max-width:calc(100% - 16px);display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:5px 8px;background:rgba(255,255,255,0.97);border:1px solid #cbd5e1;border-radius:9px;box-shadow:0 8px 24px rgba(15,23,42,0.18);font-size:12px;color:#1e293b;box-sizing:border-box;backdrop-filter:blur(6px)}
+.box-float-bar.hidden{display:none!important}
+.bf-badge{display:inline-flex;align-items:center;justify-content:center;padding:2px 6px;border-radius:5px;color:#fff;font-weight:700;font-size:11.5px;line-height:1.2}
+.bf-group{display:inline-flex;align-items:center;gap:2px;padding:1px 4px;border-radius:6px;background:#f1f5f9;border:1px solid #e2e8f0}
+.bf-lbl{font-size:11.5px;color:#475569;margin:0 2px;white-space:nowrap}
+.bf-step{border:none;background:#fff;color:#1e293b;border-radius:4px;min-width:20px;height:21px;padding:0 4px;font-size:12.5px;font-weight:600;line-height:1;cursor:pointer;box-shadow:0 1px 2px rgba(15,23,42,0.06)}
+.bf-step:hover:not(:disabled){background:#e2e8f0}
+.bf-step:disabled{opacity:0.4;cursor:default}
+.box-float-bar input.num{width:40px!important;height:21px;padding:1px 3px!important;font-size:12px;text-align:center;border:1px solid #cbd5e1;border-radius:4px;background:#fff}
+.bf-val,.bf-cols{border:none;background:transparent;color:#0f172a;font-weight:600;font-size:11.5px;padding:0 4px;min-width:34px;text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap}
+button.bf-val{cursor:pointer;border-radius:4px;height:21px}
+button.bf-val:hover{background:#e2e8f0}
+.bf-btn{border:1px solid #cbd5e1;background:#fff;color:#1e293b;border-radius:5px;height:23px;padding:0 7px;font-size:11.5px;font-weight:500;cursor:pointer;white-space:nowrap}
+.bf-btn:hover{background:#f1f5f9;border-color:#94a3b8}
+.bf-btn.bf-accent{border-color:#93b4f5;background:#eff6ff;color:#1d4ed8;font-weight:600}
+.bf-btn.bf-accent:hover{background:#dbeafe}
+.bf-btn.bf-danger{border-color:#fecaca;background:#fff5f5;color:#dc2626}
+.bf-btn.bf-danger:hover{background:#fee2e2}

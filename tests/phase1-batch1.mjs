@@ -637,13 +637,18 @@ export async function batch1Checks(browser, base) {
         const shortLeft = b.pieces.find(p => p.id !== fullPc.id && p.cx < 400);
         const shortRight = b.pieces.find(p => p.id !== fullPc.id && p.cx > 500);
 
-        // Place M divider ONLY on bottom full-width strip C, then sync by true Image-X!
+        // Verify Step 2 ALREADY auto-detected the bottom strip's internal Marker AND auto-routed top-right short strip to Col 2!
+        const autoFullSplit = BApp.effectivePieceSplit(b, fullPc);
+        const autoShortRightCol = BApp.effectivePieceSplit(b, shortRight).segments[0].col;
+
+        // Clear to continuous first so we also test manual single-strip M placement + true Image-X sync!
+        BApp.setBlotSplit(b, { mode: 'continuous' });
         const fracFull = (markerX - (fullPc.cx - fullPc.w / 2)) / fullPc.w;
         BApp.setPieceSplit(b, fullPc, {
           dividers: [{ id: 'mc', frac: fracFull, spanLanes: 1, pinnedFrac: true }],
           segments: [{ col: 1, lanes: 6 }, { col: 2, lanes: 4 }]
         });
-        // Before sync: shortRight is still default col 1 with 0 dividers
+        // Before manual sync: shortRight was reset to col 1 with 0 dividers
         const shortRightBeforeSync = BApp.effectivePieceSplit(b, shortRight);
         const syncedCount = BApp.syncPieceSplitToAligned(b, fullPc);
         const shortLeftAfterSync = BApp.effectivePieceSplit(b, shortLeft);
@@ -663,6 +668,8 @@ export async function batch1Checks(browser, base) {
 
         return {
           pieceCount: b.pieces.length,
+          autoFullDivs: autoFullSplit.dividers.length,
+          autoShortRightCol,
           syncedCount,
           shortRightBeforeCol: shortRightBeforeSync.segments[0].col,
           shortLeftAfter: { divs: shortLeftAfterSync.dividers.length, col: shortLeftAfterSync.segments[0].col },
@@ -676,6 +683,8 @@ export async function batch1Checks(browser, base) {
       });
 
       assert.equal(tShape.pieceCount, 3);
+      assert.equal(tShape.autoFullDivs, 1, 'Step 2 automatically detected internal Marker on uncut bottom GAPDH strip');
+      assert.equal(tShape.autoShortRightCol, 2, 'Step 2 automatically routed top-right short strip to Col 2');
       assert.equal(tShape.shortRightBeforeCol, 1);
       assert.equal(tShape.syncedCount, 2);
       assert.deepEqual(tShape.shortLeftAfter, { divs: 0, col: 1 }, 'top-left short strip stays unsplit in Col 1');
@@ -770,8 +779,9 @@ export async function batch1Checks(browser, base) {
           BApp.moveImages(ids2, 'new');
         }
         BApp.S.step = 2; await BApp.ensurePrepared();
-        // Auto-column side-by-side short strips in View 1; leave View 2 completely unsplit in Step 2!
+        // Auto-column side-by-side short strips in View 1; intentionally force View 2 to stay unsplit in Step 2 so we test Step 3 post-hoc split!
         const assignedSide = BApp.autoAssignSideBySidePieces(BApp.S.blots[0]);
+        BApp.setBlotSplit(BApp.S.blots[1], { mode: 'continuous' });
         const b0Splits = BApp.S.blots[0].pieces.map(p => ({ w: p.w, cx: p.cx, split: BApp.effectivePieceSplit(BApp.S.blots[0], p) }));
         BApp.makeBoxes();
         BApp.commit();
@@ -917,6 +927,214 @@ export async function batch1Checks(browser, base) {
       const imported = await other.evaluate(raw => ProteinNames.importBackupJson(raw), backupJson);
       assert(imported.names >= 2 && imported.panels >= 1);
       await other.close();
+    });
+
+    // 9. Step 2 automatic internal Marker divider detection (zero manual clicks needed) + manual override & re-detect button
+    await check('Step 2 automatically detects internal Marker dividers across multi-strip 7+M+4 blots while ignoring edge Markers and respecting manual override', async () => {
+      const autoRes = await page.evaluate(async () => {
+        // Build 3 tilted 7+M+4 strips (including narrow middle strip with only 1 faint prestained rung!), WITHOUT calling setBlotSplit or setPieceSplit!
+        const W = 1040, H = 560;
+        const leftXs = [95, 160, 225, 290, 355, 420, 485];
+        const markerX = 560;
+        const rightXs = [635, 700, 765, 830];
+        const stripsDef = [
+          { cy: 105, h: 120, angle: -2.0, rungs: [-32, 0, 30] },
+          { cy: 275, h: 105, angle: 1.8, rungs: [6] },            // Only 1 faint rung in this narrow kDa strip!
+          { cy: 445, h: 125, angle: -1.5, rungs: [-28, 22] }
+        ];
+        const white = new Float32Array(W * H).fill(0.11);
+        const chemi = new Float32Array(W * H).fill(0.025);
+        for (const st of stripsDef) {
+          const rad = st.angle * Math.PI / 180, ca = Math.cos(rad), sa = Math.sin(rad);
+          for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+            const dx = x - 480, dy = y - st.cy;
+            const u = dx * ca + dy * sa, v = -dx * sa + dy * ca;
+            if (Math.abs(u) <= 435 && Math.abs(v) <= st.h / 2) white[y * W + x] = 0.84;
+          }
+          for (const rv of st.rungs) {
+            const uM = markerX - 480;
+            for (let dv = -4; dv <= 4; dv++) for (let du = -13; du <= 13; du++) {
+              const x = Math.round(480 + (uM + du) * ca - (rv + dv) * sa);
+              const y = Math.round(st.cy + (uM + du) * sa + (rv + dv) * ca);
+              if (x >= 0 && x < W && y >= 0 && y < H) white[y * W + x] = 0.34;
+            }
+          }
+          const addBand = (laneX, amp) => {
+            const uC = laneX - 480;
+            for (let dv = -16; dv <= 16; dv++) for (let du = -22; du <= 22; du++) {
+              const x = Math.round(480 + (uC + du) * ca - dv * sa);
+              const y = Math.round(st.cy + (uC + du) * sa + dv * ca);
+              if (x >= 0 && x < W && y >= 0 && y < H) {
+                chemi[y * W + x] = Math.min(0.95, chemi[y * W + x] + amp * Math.exp(-((du / 15) ** 6) - ((dv / 5.5) ** 2)));
+              }
+            }
+          };
+          leftXs.forEach((lx, i) => addBand(lx, 0.36 + 0.03 * i));
+          rightXs.forEach((rx, i) => addBand(rx, 0.40 + 0.04 * i));
+        }
+
+        BApp.S = null; BApp.images.clear(); BApp.analysis = {}; BApp.hist = []; BApp.future = [];
+        await BApp.addFiles([
+          { name: 'auto74_white.tif', buffer: WBDemo.encodeTiff16({ width: W, height: H, data: white }) },
+          { name: 'auto74_chemi_2s.tif', buffer: WBDemo.encodeTiff16({ width: W, height: H, data: chemi }) }
+        ]);
+        // Advance to Step 2 with ZERO manual divider clicks!
+        BApp.S.step = 2;
+        await BApp.ensurePrepared();
+        UI.openStep(2);
+        const b = BApp.S.blots[0];
+        const autoActive = BApp.blotSplitActive(b);
+        const autoBanner = !!document.querySelector('.ps-auto-banner');
+        const perStripDivs = b.pieces.map(pc => BApp.effectivePieceSplit(b, pc).dividers.length);
+        return { autoActive, autoBanner, perStripDivs };
+      });
+
+      assert.equal(autoRes.autoActive, true, 'Step 2 automatically enabled internal Marker split mode');
+      assert.equal(autoRes.autoBanner, true, 'Step 2 displays auto-detected Marker divider banner');
+      assert.deepEqual(autoRes.perStripDivs, [1, 1, 1], 'All 3 strips (including 1-rung middle strip) automatically received internal Marker divider');
+
+      // Test manual override: clicking Continuous clears dividers and does NOT re-impose them on reanalyze; clicking Auto-detect restores them!
+      await page.click('#stripModeContinuous');
+      assert.equal(await page.evaluate(() => {
+        const b = BApp.S.blots[0];
+        BApp.analyze(b);
+        return BApp.blotSplitActive(b);
+      }), false, 'Manual override to Continuous is respected across re-analysis');
+
+      await page.click('#btnAutoDetectDividers');
+      assert.deepEqual(await page.evaluate(() => BApp.S.blots[0].pieces.map(pc => BApp.effectivePieceSplit(BApp.S.blots[0], pc).dividers.length)), [1, 1, 1]);
+
+      // Directly click Next (#next2) -> automatically generates 2 side-by-side columns (7 lanes left + 4 lanes right)!
+      await page.click('#next2');
+      await page.waitForFunction(() => BApp.S && BApp.S.step >= 3 && BApp.S.rows.length >= 6);
+      const colsBuilt = await page.evaluate(() => {
+        const cols = BApp.layoutColumns();
+        return {
+          colCount: cols.length,
+          col1: BApp.rowsInColumn(cols[0].id).map(r => r.segs[0].lanes.length),
+          col2: cols[1] ? BApp.rowsInColumn(cols[1].id).map(r => r.segs[0].lanes.length) : []
+        };
+      });
+      assert.equal(colsBuilt.colCount, 2);
+      assert.deepEqual(colsBuilt.col1, [7, 7, 7]);
+      assert.deepEqual(colsBuilt.col2, [4, 4, 4]);
+    });
+
+    // 10. Unify-height popover has zero horizontal overflow / scrollbar in Chinese and English and narrow 1280px viewport
+    await check('unify-crop-height popover fits cleanly with zero horizontal scrollbar in Chinese and English', async () => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      for (const lang of ['zh', 'en']) {
+        await page.evaluate(l => { I18N.set(l); UI.openStep(3); }, lang);
+        await page.click('#btnUnifyHeightStep3');
+        const metrics = await page.evaluate(() => {
+          const pop = document.getElementById('popover');
+          const r = pop.getBoundingClientRect();
+          const btn = document.getElementById('uhApply').getBoundingClientRect();
+          return {
+            clientWidth: pop.clientWidth,
+            scrollWidth: pop.scrollWidth,
+            left: r.left,
+            right: r.right,
+            vw: window.innerWidth,
+            btnRight: btn.right,
+            popRight: r.right
+          };
+        });
+        assert(metrics.scrollWidth <= metrics.clientWidth + 1, `No horizontal scrollbar in ${lang}: ${JSON.stringify(metrics)}`);
+        assert(metrics.left >= 4 && metrics.right <= metrics.vw - 4, `Popover stays inside viewport in ${lang}: ${JSON.stringify(metrics)}`);
+        assert(metrics.btnRight <= metrics.popRight - 6, `Apply button is not clipped in ${lang}: ${JSON.stringify(metrics)}`);
+        await page.click('#uhCancel');
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+    });
+
+    // 11. Step 3 on-canvas floating toolbar (#boxFloatBar) + locked uniform lane spacing + double-click disabled
+    await check('selected box shows on-canvas floating toolbar while double-click lane insertion is removed and lane dragging stays strictly equidistant', async () => {
+      await page.evaluate(() => {
+        I18N.set('zh');
+        UI.openStep(3);
+        const r = BApp.S.rows[0];
+        BApp.selRow = r.id;
+        BApp.selSeg = BApp.boxId(r.segs[0]);
+        BApp.viewBlot = r.blot;
+        BApp.viewImg = r.img;
+        BApp.emit('select');
+        View.fitRow(r);
+      });
+      assert(await page.locator('#boxFloatBar').isVisible(), 'On-canvas floating toolbar appears when a box is selected');
+      const floatMetrics = await page.evaluate(() => {
+        const fb = document.getElementById('boxFloatBar'), eb = document.getElementById('editorBox');
+        const fr = fb.getBoundingClientRect(), er = eb.getBoundingClientRect();
+        return { sw: fb.scrollWidth, cw: fb.clientWidth, inside: fr.left >= er.left && fr.right <= er.right + 1 && fr.top >= er.top && fr.bottom <= er.bottom + 1, textZh: fb.innerText };
+      });
+      assert(floatMetrics.sw <= floatMetrics.cw + 1, JSON.stringify(floatMetrics));
+      assert(floatMetrics.inside, `Floating bar stays inside #editorBox: ${JSON.stringify(floatMetrics)}`);
+      assert.match(floatMetrics.textZh, /泳道/);
+
+      // Bilingual switch updates #boxFloatBar cleanly
+      await page.evaluate(() => I18N.set('en'));
+      assert(!/[\u4e00-\u9fff]/.test(await page.locator('#boxFloatBar').innerText()));
+
+      // Adjust lane count (+ and -) and tilt directly on #boxFloatBar, then Ctrl+Z undo!
+      const count0 = await page.evaluate(() => BApp.row(BApp.selRow).segs[0].lanes.length);
+      await page.click('#bfLanePlus');
+      assert.equal(await page.evaluate(() => BApp.row(BApp.selRow).segs[0].lanes.length), count0 + 1);
+      await page.click('#btnUndo');
+      assert.equal(await page.evaluate(() => BApp.row(BApp.selRow).segs[0].lanes.length), count0);
+
+      await page.click('#boxFloatBar [data-bf-rot="0.2"]');
+      const rotAfter = await page.evaluate(() => BApp.row(BApp.selRow).segs[0].rot);
+      assert(Math.abs(rotAfter - 0.2) < 0.05);
+      await page.click('#bfRotVal'); // reset to 0.0°
+      assert.equal(await page.evaluate(() => BApp.row(BApp.selRow).segs[0].rot || 0), 0);
+
+      // Double-clicking inside the selected box on canvas MUST NOT insert a stray unfixed lane!
+      const probe0 = await page.evaluate(() => {
+        const r = BApp.row(BApp.selRow), sg = r.segs[0];
+        const pr = View.probe(r, sg);
+        const cvRect = document.getElementById('editor').getBoundingClientRect();
+        const midX = cvRect.left + (pr.lanes[1][0] + pr.lanes[2][0]) / 2;
+        const midY = cvRect.top + pr.lanes[1][1];
+        return { midX, midY, lanes: pr.lanes.map(p => [cvRect.left + p[0], cvRect.top + p[1]]) };
+      });
+      await page.mouse.dblclick(probe0.midX, probe0.midY);
+      assert.equal(await page.evaluate(() => BApp.row(BApp.selRow).segs[0].lanes.length), count0, 'Double-clicking inside box must not add an unfixed lane');
+
+      // Dragging a middle lane (even with Alt held!) translates the whole uniform grid; dragging an end lane scales uniformly — spacing stays strictly equal!
+      const checkEquidistant = async label => {
+        const gaps = await page.evaluate(() => {
+          const us = BApp.row(BApp.selRow).segs[0].lanes.map(l => l.u);
+          return us.slice(1).map((u, i) => u - us[i]);
+        });
+        const maxGap = Math.max(...gaps), minGap = Math.min(...gaps);
+        assert(maxGap - minGap < 1e-4, `${label} must preserve strictly equal lane spacing: ${JSON.stringify(gaps)}`);
+        return gaps[0];
+      };
+      const pitchBefore = await checkEquidistant('initial');
+
+      // Middle-lane drag with Alt held -> translates uniformly without changing pitch or breaking equal spacing!
+      const midLanePt = probe0.lanes[2];
+      await page.keyboard.down('Alt');
+      await page.mouse.move(midLanePt[0], midLanePt[1]);
+      await page.mouse.down();
+      await page.mouse.move(midLanePt[0] + 18, midLanePt[1], { steps: 5 });
+      await page.mouse.up();
+      await page.keyboard.up('Alt');
+      const pitchAfterMidDrag = await checkEquidistant('Alt+drag middle lane');
+      assert(Math.abs(pitchAfterMidDrag - pitchBefore) < 1e-3, 'Middle-lane drag translates comb while keeping pitch locked');
+
+      // End-lane drag -> scales comb uniformly!
+      const probe1 = await page.evaluate(() => {
+        const r = BApp.row(BApp.selRow), sg = r.segs[0], pr = View.probe(r, sg), cvRect = document.getElementById('editor').getBoundingClientRect();
+        return pr.lanes.map(p => [cvRect.left + p[0], cvRect.top + p[1]]);
+      });
+      const lastLanePt = probe1[probe1.length - 1];
+      await page.mouse.move(lastLanePt[0], lastLanePt[1]);
+      await page.mouse.down();
+      await page.mouse.move(lastLanePt[0] + 24, lastLanePt[1], { steps: 5 });
+      await page.mouse.up();
+      const pitchAfterEndDrag = await checkEquidistant('drag end lane');
+      assert(pitchAfterEndDrag > pitchBefore, 'End-lane drag scales uniform comb spacing evenly');
     });
 
     await check('Phase 1 Batch 1 suite ran with zero JavaScript page errors', async () => {

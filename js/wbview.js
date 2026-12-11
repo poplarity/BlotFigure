@@ -179,8 +179,8 @@
   function draw() {
     const w = cv.width / dpr, h = cv.height / dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
-    if (!App.S) return;
-    const rec = curImage(); if (!rec) return;
+    if (!App.S) { G.UI?.syncBoxFloatBar?.(); return; }
+    const rec = curImage(); if (!rec) { G.UI?.syncBoxFloatBar?.(); return; }
     const b = App.blot(App.viewBlot);
     ctx.imageSmoothingEnabled = view.s < 2;
     ctx.save(); ctx.translate(view.ox, view.oy); ctx.scale(view.s, view.s);
@@ -344,6 +344,7 @@
     sb.classList.toggle('hidden',selection.length<2||!!App.mode);
     document.getElementById('boxSelectionCount').textContent=L(`选中 ${selection.length} 个蛋白框`,`${selection.length} protein boxes selected`);
     const zoomText=Math.round(view.s*100)+'%',zoomLabel=document.getElementById('zoomLabel');if(zoomLabel.textContent!==zoomText)zoomLabel.textContent=zoomText;
+    G.UI?.syncBoxFloatBar?.();
   }
   // adding a row: the box a click puts down — in the frame of the nearest piece, centred at p, as big as the
   // other boxes there
@@ -934,8 +935,8 @@
     }
     if (!drag.moved) return;
     const row = h.row, g0 = drag.geo0, k = drag.k, s0 = g0.segs[k], sg = row.segs[k];
-    // an end lane spreads the lanes between it and the other end (Alt: this lane alone)
-    if (h.type === 'lane') { if (e.altKey) App.moveLane(sg, h.i, s0.lanes[h.i].u + du); else App.dragLane(sg, h.i, s0.lanes[h.i].u + du, s0); }
+    // Uniform comb spacing is locked: end lanes scale the grid evenly; middle lanes translate the whole grid together
+    if (h.type === 'lane') { App.dragLane(sg, h.i, s0.lanes[h.i].u + du, s0); }
     else if (h.type === 'resize') {
       row.segs.forEach((s,i) => { s.above = App.boxAbove(g0,g0.segs[i]); s.below = App.boxBelow(g0,g0.segs[i]); });
       if (h.k.includes('n')) sg.above = Math.max(2, 6 - App.boxBelow(g0,s0), App.boxAbove(g0,s0) - dv);
@@ -1003,25 +1004,10 @@
       // moved onto another piece: the box belongs to it now
       if (d.h.type === 'move') { const np = App.rehomeSeg(row, d.h.sg); if (np) { App.selSeg = App.boxId(d.h.sg); G.UI.toast(L(`这个框移到了膜条 ${np.letter} 上（分子量按膜条 ${np.letter} 的 Marker 算）`, `This box is now on strip ${np.letter} (molecular weights from strip ${np.letter}'s marker)`)); } }
       App.commit();
+    } else if (d.h.row) {
+      draw();
     }
     cv.style.cursor = cursorFor(hover);
-  });
-  // double-click inside the selected row's box: a lane there
-  cv.addEventListener('dblclick', e => {
-    if (!App.S || App.mode) return;
-    const r = cv.getBoundingClientRect(), p = toImg(e.clientX - r.left, e.clientY - r.top), b = App.blot(App.viewBlot);
-    const row = App.selRow && App.row(App.selRow);
-    if (!row || row.blot !== b.id) return;
-    for (const sg of row.segs) {
-      const pc = App.piece(b, sg.piece); if (!pc || sg.x0 == null) continue;
-      const bx = segBox(row, sg, pc), [u, v] = WB.toFrame(bx.F, p.x, p.y), tol = 6 / view.s;
-      if (u < bx.x0 - tol || u > bx.x1 + tol || v < bx.vTop || v > bx.vBot) continue;
-      if (sg.lanes.some(l => Math.abs(l.u - u) < App.segPitch(sg) * 0.3)) { G.UI.toast(L('这里已经有一道：拖动它可以微调，选中后按 Delete 删除', 'There is a lane here already: drag it to fine-tune; select it and press Delete to remove it')); return; }
-      const i = App.editLanes(row, sg, () => App.addLane(row, sg, u));
-      App.selSeg = App.boxId(sg); App.selLane = i; App.commit();
-      G.UI.toast(L('已加一道：拖动竖线微调，选中后按 Delete 删除', 'Lane added: drag its line to fine-tune; select it and press Delete to remove it'));
-      return;
-    }
   });
   cv.addEventListener('mouseleave', () => {
     if (!drag && hover && (hover.row || hover.type === 'pcdiv')) { hover = null; draw(); }
@@ -1089,14 +1075,6 @@
       return;
     }
     const sideways = e.key === 'ArrowLeft' || e.key === 'ArrowRight', d = e.key === 'ArrowLeft' ? -1 : 1;
-    if (App.selLane != null && sg.lanes[App.selLane]) {
-      if (sideways) { const i = App.selLane; App.editLanes(row, sg, () => App.moveLane(sg, i, sg.lanes[i].u + d * st)); App.commit(); e.preventDefault(); return; }
-      if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (sg.lanes.length < 2) { G.UI.toast(L('这个框只剩一道了：不要这一行可以在左侧删除整行', 'This box has only one lane left: to drop the row, delete the whole row on the left')); return; }
-        const i = App.selLane; App.editLanes(row, sg, () => App.removeLane(row, sg, i)); App.selLane = null; App.commit();
-        G.UI.toast(L('已删除这一道（Ctrl+Z 可撤销）', 'Lane deleted (Ctrl+Z to undo)')); e.preventDefault(); return;
-      }
-    }
     if (sideways) { App.editLanes(row, sg, () => { if (e.altKey) App.scaleLanes(sg, d * 0.5); else App.nudgeLanes(sg, d * st); }); App.commit(); e.preventDefault(); return; }
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       const dv = (e.key === 'ArrowUp' ? -1 : 1) * st;
@@ -1160,7 +1138,41 @@
       };
     }).filter(Boolean);
   };
+  function selectedBoxScreenRect() {
+    if (!App.S || App.mode || App.dragging) return null;
+    const sel = App.boxSelection();
+    if (sel.length !== 1) return null;
+    const { row, sg } = sel[0], pc = App.pieceOf(row, sg);
+    if (!pc || sg.x0 == null) return null;
+    const rectOf = (rItem, sItem, pItem) => {
+      const bx = segBox(rItem, sItem, pItem);
+      const pts = [
+        [bx.x0, bx.vTop], [bx.x1, bx.vTop], [bx.x1, bx.vBot], [bx.x0, bx.vBot]
+      ].map(([u, v]) => toScr(...WB.toImg(bx.F, u, v)));
+      const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+      return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+    };
+    const main = rectOf(row, sg, pc);
+    const others = [];
+    App.S.rows.filter(r => !r.hidden && r.blot === App.viewBlot).forEach(rItem => {
+      rItem.segs.forEach(sItem => {
+        if (sItem === sg || sItem.x0 == null) return;
+        const pItem = App.pieceOf(rItem, sItem);
+        if (pItem) others.push(rectOf(rItem, sItem, pItem));
+      });
+    });
+    return {
+      row,
+      sg,
+      pc,
+      ...main,
+      centerX: (main.left + main.right) / 2,
+      others,
+      boxWidth: box.clientWidth || cv.width / dpr,
+      boxHeight: box.clientHeight || cv.height / dpr
+    };
+  }
   const probeCapsules = () => lastCapsules.slice();
-  G.View = { draw, fitFull, fitRow, fitPiece, resize, curImage, dispCanvas, probe, probeMarks, probePieces, probeDivider, probePieceSegments, probeCapsules, selectPiece: id => { if (pedit) pedit.sel = id; App.selPiece = id; draw(); }, scrOf, toScr, probeScale: () => view.s, hitAt: hitTest, alignStart, alignEnd,
+  G.View = { draw, fitFull, fitRow, fitPiece, resize, curImage, dispCanvas, probe, probeMarks, probePieces, probeDivider, probePieceSegments, probeCapsules, selectedBoxScreenRect, selectPiece: id => { if (pedit) pedit.sel = id; App.selPiece = id; draw(); }, scrOf, toScr, probeScale: () => view.s, hitAt: hitTest, alignStart, alignEnd,
     alignLive: () => align && Object.assign({}, align.T), piecesStart, piecesEnd, piecesDirty: () => !!pedit?.changed, piecesSel: () => pedit && pedit.pcs.find(p => p.id === pedit.sel) };
 })(window);

@@ -883,11 +883,7 @@
     const nzc = mad(comp, 3);
     let regions = strips.map((s, si) => ({ strip: si, cx: s.cx / f, cy: s.cy / f, angle: s.angle, w: s.w / f, h: s.h / f }));
     if (!regions.length) regions = regionsFromSignal(compImg, nzc);
-    if (opt.outlinesOnly) return { outlinesOnly: true, strips, regions, pieces: regions.map((r, i) => ({
-      strip: r.strip, cx: r.cx * f, cy: r.cy * f, angle: r.angle, w: r.w * f, h: r.h * f,
-      pitch: 80, u0: 0, col0: 1, roles: [], ladderUs: []
-    })), rows: [], pitch: 80, factors, calib: null, ladderId: null, ladderRank: [], ladderStrips: [], notes, f };
-    // --- rows and lanes per region
+    // --- rows and lanes per region (lightweight 1-D scan; also powers Step 2 auto-divider detection)
     let rowsRaw = [];
     regions.forEach((rg, ri) => {
       const F = frame(rg.cx, rg.cy, rg.angle);
@@ -920,6 +916,13 @@
     // (when the ladder shows in the exposures as well, it is a lane of its own there, not a row across lanes).
     const explained = (si, u, v) => rowsRaw.some(r => regions[r.region].strip === si && v / f >= r.v0 - 3 && v / f <= r.v1 + 3 &&
       r.peaks.some(p => Math.abs(p - u / f) < pitchDs * 0.35) && r.peaks.filter(p => Math.abs(p - u / f) > pitchDs * 0.6).length >= 2);
+    const autoPieceSplits = marker && strips.length
+      ? detectInternalSplits(marker.img, strips, stripsRaw, rowsRaw, pitch, f, opt.noChemiCheck ? null : explained)
+      : null;
+    if (opt.outlinesOnly) return { outlinesOnly: true, strips, regions, pieces: regions.map((r) => ({
+      strip: r.strip, cx: r.cx * f, cy: r.cy * f, angle: r.angle, w: r.w * f, h: r.h * f,
+      pitch, u0: 0, col0: 1, roles: [], ladderUs: []
+    })), rows: [], pitch, factors, calib: null, ladderId: null, ladderRank: [], ladderStrips: [], autoPieceSplits, notes, f };
     let ladderStrips = [];
     if (marker && strips.length && opt.autoMarkerLanes !== false) {
       ladderStrips = findLadders(marker.img, stripsRaw, pitch, opt.noChemiCheck ? {} : { explained });     // (tests: without)
@@ -1129,7 +1132,7 @@
       return Math.round(a.oy / 2) - Math.round(b.oy / 2) || a.ox - b.ox;
     });
     const autoLadderId = ladderRank[0] && ladderRank[0].cal.pinned ? ladderRank[0].id : null;     // (what the bands alone suggest)
-    return { strips, regions, pieces, rows: out, pitch, factors, calib, ladderId, autoLadderId, ladderRank: ladderRank.map(x => ({ id: x.id, q: x.q, rms: x.cal.rmsLn, miss: x.miss })), ladderStrips, notes, f };
+    return { strips, regions, pieces, rows: out, pitch, factors, calib, ladderId, autoLadderId, ladderRank: ladderRank.map(x => ({ id: x.id, q: x.q, rms: x.cal.rmsLn, miss: x.miss })), ladderStrips, autoPieceSplits, notes, f };
   }
 
   // Count-constrained regions start at real horizontal signal islands, never at every
@@ -1569,6 +1572,257 @@
       const best = lanes.slice().sort((a, b) => b.bands.length - a.bands.length)[0];
       return { uStrip: best ? best.u : null, bands: vs, lanes: lanes.sort((a, b) => a.u - b.u) };
     });
+  }
+
+  /* Automatic internal Marker-divider & T-shape strip-column detector for Step 2.
+   * Only fires on prestained Marker lanes that sit strictly INSIDE a strip with sample lanes on BOTH sides
+   * (never on outer left/right edge Marker lanes, and never from a weak chemi sample lane alone). */
+  function detectInternalSplits(markerImg, strips, stripsRaw, rowsRaw, pitch, f, explained) {
+    if (!markerImg || !strips || !strips.length || !stripsRaw || stripsRaw.length !== strips.length) return null;
+    const pFull = pitch > 12 ? pitch : 68;
+    const st = Math.max(1, Math.ceil(Math.max(markerImg.w, markerImg.h) / 1200));
+    const P = Math.max(5, pFull / st);
+    const FsGrid = strips.map(stripFrame);
+    const xSpan = s => {
+      const a = Math.abs(s.angle || 0) * Math.PI / 180, hw = (s.w * Math.cos(a) + s.h * Math.sin(a)) / 2;
+      return [s.cx - hw, s.cx + hw];
+    };
+    const spans = strips.map(xSpan);
+
+    // Physical cut gaps between side-by-side short strips on the same tray (e.g. T-shape top-left & top-right strips)
+    const cutGapXs = [];
+    for (let i = 0; i < strips.length; i++) {
+      for (let j = 0; j < strips.length; j++) {
+        if (i === j) continue;
+        const [a0, a1] = spans[i], [b0, b1] = spans[j];
+        if (b0 >= a1 - pFull * 0.25 && b0 - a1 <= pFull * 2.8) cutGapXs.push((a1 + b0) / 2);
+      }
+    }
+
+    // Chemi sample band u-peaks per strip (plus projected peaks from wide horizontally aligned strips)
+    const ownPeaks = strips.map((_, si) => (rowsRaw || []).filter(r => r.region === si).flatMap(r => (r.peaks || []).map(p => p * f)));
+    const hasTwoSidedSamples = (si, u) => {
+      const s = strips[si], edgeMargin = Math.max(pFull * 1.22, s.w * 0.11);
+      if (Math.abs(u) > s.w / 2 - edgeMargin) return false;
+      let pks = ownPeaks[si];
+      if (pks.length < 2) {
+        const extra = [];
+        for (let sj = 0; sj < strips.length; sj++) {
+          if (sj === si || !ownPeaks[sj].length) continue;
+          const ov = Math.min(spans[si][1], spans[sj][1]) - Math.max(spans[si][0], spans[sj][0]);
+          if (ov < 0.45 * Math.min(strips[si].w, strips[sj].w)) continue;
+          ownPeaks[sj].forEach(uj => {
+            const [ix, iy] = toImg(FsGrid[sj], uj, 0), uHere = toFrame(FsGrid[si], ix, iy)[0];
+            if (Math.abs(uHere) <= s.w / 2 - pFull * 0.3) extra.push(uHere);
+          });
+        }
+        pks = pks.concat(extra);
+      }
+      if (!pks.length) return Math.abs(u) <= s.w / 2 - Math.max(pFull * 1.6, s.w * 0.16);
+      return pks.some(pu => pu < u - pFull * 0.42) && pks.some(pu => pu > u + pFull * 0.42);
+    };
+
+    // Per-strip straightened dark-rung detection + 1-D lane-contrast profile verification
+    const perStripCands = strips.map((sGrid, si) => {
+      const sRaw = stripsRaw[si], Fraw = stripFrame(sRaw);
+      const rimX = Math.max(2, Math.round(10 / st)), rimY = Math.max(2, Math.round(10 / st));
+      const win = sampleWindow(markerImg, Fraw, -sRaw.w / 2, sRaw.w / 2, -sRaw.h / 2, sRaw.h / 2, st);
+      if (win.w <= rimX * 2 + 6 || win.h <= rimY * 2 + 6) return [];
+      const rx = Math.max(3, Math.round(P * 0.65)), ry = Math.max(3, Math.round(14 / st));
+      let bg = lineOp(win.data, win.w, win.h, rx, true, true);
+      bg = lineOp(bg, win.w, win.h, ry, true, false);
+      bg = lineOp(bg, win.w, win.h, rx, false, true);
+      bg = lineOp(bg, win.w, win.h, ry, false, false);
+      const dark = new Float32Array(win.w * win.h), sampleVals = [];
+      for (let y = rimY; y < win.h - rimY; y++) {
+        for (let x = rimX; x < win.w - rimX; x++) {
+          const k = y * win.w + x;
+          const dv = Math.max(0, bg[k] - win.data[k]) / Math.max(0.06, bg[k]);
+          dark[k] = dv;
+          if ((k % 3) === 0) sampleVals.push(dv);
+        }
+      }
+      if (!sampleVals.length) return [];
+      sampleVals.sort((a, b) => a - b);
+      const med = sampleVals[sampleVals.length >> 1];
+      const devs = sampleVals.map(v => Math.abs(v - med)).sort((a, b) => a - b);
+      const sigma = 1.4826 * (devs[devs.length >> 1] || 0);
+      const thr = Math.max(0.045, med + 4.3 * sigma);
+      const mask = new Uint8Array(win.w * win.h);
+      for (let i = 0; i < dark.length; i++) mask[i] = dark[i] > thr ? 1 : 0;
+      const { comps } = components(mask, win.w, win.h);
+      const rungs = [];
+      comps.forEach(c => {
+        const bw = c.x1 - c.x0 + 1, bh = c.y1 - c.y0 + 1;
+        if (bw < P * 0.22 || bw > P * 1.4 || bh > Math.max(4, 48 / st) || bw < bh * 1.18 || c.n < bw * 1.2) return;
+        const uFull = win.u0 + (c.sx / c.n + 0.5) * st;
+        const vFull = win.v0 + (c.sy / c.n + 0.5) * st;
+        const isExp = explained ? explained(si, uFull, vFull) : false;
+        rungs.push({ u: uFull, v: vFull, wt: isExp ? 0.15 : 1 });
+      });
+      rungs.sort((a, b) => a.u - b.u);
+      const cols = [];
+      rungs.forEach(r => {
+        const c = cols.find(x => Math.abs(x.u - r.u) < pFull * 0.34);
+        if (c) {
+          c.items.push(r);
+          const sw = c.items.reduce((s, q) => s + q.wt, 0);
+          c.u = sw > 0 ? c.items.reduce((s, q) => s + q.u * q.wt, 0) / sw : c.u;
+        } else {
+          cols.push({ u: r.u, items: [r] });
+        }
+      });
+
+      // Score distinct vertical rungs and rescue pale 2-colour ladder rungs via 1-D flanking contrast
+      const cands = [];
+      cols.forEach(c => {
+        if (!hasTwoSidedSamples(si, c.u)) return;
+        const byV = c.items.slice().sort((a, b) => a.v - b.v);
+        const distinct = [];
+        byV.forEach(it => {
+          const prev = distinct[distinct.length - 1];
+          if (!prev || it.v - prev.v > Math.max(7, pFull * 0.12)) distinct.push({ v: it.v, wt: it.wt });
+          else prev.wt = Math.max(prev.wt, it.wt);
+        });
+        let score = distinct.reduce((s, d) => s + d.wt, 0);
+
+        // 1-D lane vs flanking-membrane vertical profile
+        const cxPx = Math.round((c.u - win.u0) / st), hwPx = Math.max(1, Math.round(P * 0.22));
+        const flLo = Math.max(2, Math.round(P * 0.58)), flHi = Math.max(flLo + 1, Math.round(P * 0.95));
+        const prof = new Float32Array(win.h);
+        for (let y = rimY; y < win.h - rimY; y++) {
+          let cs = 0, cn = 0, fs = 0, fn = 0;
+          for (let dx = -hwPx; dx <= hwPx; dx++) {
+            const xx = cxPx + dx;
+            if (xx >= rimX && xx < win.w - rimX) { cs += win.data[y * win.w + xx]; cn++; }
+          }
+          for (const sgn of [-1, 1]) {
+            for (let dx = flLo; dx <= flHi; dx++) {
+              const xx = cxPx + sgn * dx;
+              if (xx >= rimX && xx < win.w - rimX) { fs += win.data[y * win.w + xx]; fn++; }
+            }
+          }
+          if (cn && fn) {
+            const cm = cs / cn, fm = fs / fn;
+            prof[y] = Math.max(0, fm - cm) / Math.max(0.06, fm);
+          }
+        }
+        const ps = gaussSmooth(prof, 1.2);
+        const pks = findPeaks(ps, Math.max(3, Math.round(8 / st)), Math.max(0.042, thr * 0.72));
+        let profScore = 0;
+        pks.forEach(pk => {
+          const vFull = win.v0 + (pk.i + 0.5) * st;
+          profScore += (explained && explained(si, c.u, vFull)) ? 0.15 : 0.95;
+        });
+        score = Math.max(score, profScore);
+
+        // Structural bonus if this internal candidate aligns with a physical T-shape cut gap on the same tray
+        const [ix] = toImg(FsGrid[si], c.u, 0);
+        if (cutGapXs.some(gx => Math.abs(gx - ix) < pFull * 0.75)) score += 1.0;
+
+        if (score >= 0.85) cands.push({ u: c.u, score, confirmed: score >= 1.8 });
+      });
+      return cands;
+    });
+
+    // Cross-strip gel-axis reinforcement: two aligned strips each showing >= 1 unexplained internal rung confirm each other
+    const projectU = (fromSi, uFrom, toSi) => {
+      const vAtTo = toFrame(FsGrid[fromSi], strips[toSi].cx, strips[toSi].cy)[1];
+      const [ix, iy] = toImg(FsGrid[fromSi], uFrom, vAtTo);
+      return toFrame(FsGrid[toSi], ix, iy)[0];
+    };
+    for (let i = 0; i < strips.length; i++) {
+      perStripCands[i].forEach(ci => {
+        if (ci.confirmed) return;
+        let sumScore = ci.score;
+        const mates = [[i, ci]];
+        for (let j = 0; j < strips.length; j++) {
+          if (j === i) continue;
+          const ov = Math.min(spans[i][1], spans[j][1]) - Math.max(spans[i][0], spans[j][0]);
+          if (ov < 0.4 * Math.min(strips[i].w, strips[j].w)) continue;
+          const uOnJ = projectU(i, ci.u, j);
+          const hit = perStripCands[j].find(cj => Math.abs(cj.u - uOnJ) < pFull * 0.44);
+          if (hit) { sumScore += hit.score; mates.push([j, hit]); }
+        }
+        if (mates.length >= 2 && sumScore >= 1.85) mates.forEach(([, m]) => { m.confirmed = true; });
+      });
+    }
+
+    // Collect confirmed internal u positions per strip, plus propagate across aligned wide strips whose narrow kDa window missed ladder rungs
+    const confirmedUs = perStripCands.map(list => list.filter(c => c.confirmed).map(c => c.u).sort((a, b) => a - b));
+    if (!confirmedUs.some(list => list.length > 0)) return null;
+
+    for (let srcSi = 0; srcSi < strips.length; srcSi++) {
+      if (!confirmedUs[srcSi].length) continue;
+      for (let dstSi = 0; dstSi < strips.length; dstSi++) {
+        if (dstSi === srcSi) continue;
+        const ov = Math.min(spans[srcSi][1], spans[dstSi][1]) - Math.max(spans[srcSi][0], spans[dstSi][0]);
+        if (ov < 0.65 * Math.min(strips[srcSi].w, strips[dstSi].w)) continue;
+        confirmedUs[srcSi].forEach(uSrc => {
+          const uDst = projectU(srcSi, uSrc, dstSi);
+          if (!hasTwoSidedSamples(dstSi, uDst)) return;
+          if (confirmedUs[dstSi].some(u => Math.abs(u - uDst) < pFull * 0.55)) return;
+          // Snap to weak local rung if present; otherwise accept if chemi rows on dstSi don't mostly peak right on uDst
+          const nearCand = perStripCands[dstSi].find(c => Math.abs(c.u - uDst) < pFull * 0.45);
+          if (nearCand) {
+            confirmedUs[dstSi].push(nearCand.u);
+            confirmedUs[dstSi].sort((a, b) => a - b);
+            return;
+          }
+          const dstRows = (rowsRaw || []).filter(r => r.region === dstSi);
+          const rowsPeakingOnDiv = dstRows.filter(r => (r.peaks || []).some(p => Math.abs(p * f - uDst) < pFull * 0.3)).length;
+          if (!dstRows.length || rowsPeakingOnDiv <= dstRows.length * 0.35) {
+            confirmedUs[dstSi].push(uDst);
+            confirmedUs[dstSi].sort((a, b) => a - b);
+          }
+        });
+      }
+    }
+
+    // Build per-strip dividers (merging adjacent double-Marker lanes within 1.45 * pitch) and route T-shape short strips
+    let widestSplitSi = -1, widestW = -1;
+    const out = strips.map((sGrid, si) => {
+      const us = confirmedUs[si];
+      if (!us.length) return { dividers: [], segments: [{ col: 1, lanes: null }], autoDetected: false };
+      if (sGrid.w > widestW) { widestW = sGrid.w; widestSplitSi = si; }
+      const merged = [];
+      for (let k = 0; k < us.length; k++) {
+        const last = merged[merged.length - 1];
+        if (last && us[k] - last.uMax < pFull * 1.45) {
+          last.uMax = us[k];
+          last.spanLanes++;
+        } else {
+          merged.push({ uMin: us[k], uMax: us[k], spanLanes: 1 });
+        }
+      }
+      const dividers = merged.map((m, idx) => {
+        const uMid = (m.uMin + m.uMax) / 2;
+        const frac = Math.round(clamp(uMid / Math.max(1, sGrid.w) + 0.5, 0.08, 0.92) * 1000) / 1000;
+        const widthFrac = m.spanLanes > 1
+          ? Math.round(clamp(((m.uMax - m.uMin) + pFull * 0.85) / Math.max(1, sGrid.w), 0.04, 0.42) * 1000) / 1000
+          : null;
+        return { id: 'auto_m' + (idx + 1), frac, lane: null, spanLanes: Math.min(8, m.spanLanes), widthFrac, pinnedFrac: true, autoDetected: true };
+      });
+      const segments = Array.from({ length: dividers.length + 1 }, (_, idx) => ({ col: idx + 1, lanes: null }));
+      return { dividers, segments, autoDetected: true };
+    });
+
+    // Route any unsplit shorter strips (e.g. T-shape top-left / top-right cut strips) into matching columns of the split strip
+    if (widestSplitSi >= 0) {
+      const srcS = strips[widestSplitSi], srcOut = out[widestSplitSi];
+      const boundsU = [-srcS.w / 2, ...srcOut.dividers.map(d => (d.frac - 0.5) * srcS.w), srcS.w / 2];
+      out.forEach((sp, si) => {
+        if (si === widestSplitSi || sp.dividers.length > 0) return;
+        const uCenter = projectU(si, 0, widestSplitSi);
+        let segIdx = 0;
+        for (let k = 0; k < boundsU.length - 1; k++) {
+          if (uCenter >= boundsU[k] && (uCenter <= boundsU[k + 1] || k === boundsU.length - 2)) { segIdx = k; break; }
+        }
+        sp.segments = [{ col: srcOut.segments[segIdx]?.col || (segIdx + 1), lanes: null }];
+        if (sp.segments[0].col > 1) sp.autoDetected = true;
+      });
+    }
+    return out;
   }
 
   /* ladder lane + band positions in one strip of the marker photo (strip frame, full-res units) */
@@ -2411,7 +2665,7 @@
     down, tophat, blur2d, median3, components, otsu, mad, bilinear, frame, toImg, toFrame, sampleWindow,
     exposureFromName, classify, chemiSignal, groupSessions, stem, findStrips, stripFrame, inStrip,
     pitchFromGaps, latticeOrigin, pieceLattice, assignColumns, calibrateLadder, calibrate, fitSeries, piecesInPlace, kdaAt, vAt, kdaAtK, vAtK,
-    analyzeSession, detectRows, regionsFromSignal, findLadderInStrip, findLadders, detectBoxLanes, bandInBox,
+    analyzeSession, detectRows, regionsFromSignal, findLadderInStrip, findLadders, detectInternalSplits, detectBoxLanes, bandInBox,
     evalExposure, chooseExposure, exposureScore, isCleanExposure, autoLevels, quantify, totalSignal, linearFit, linearVerdict
   };
 })(window);
