@@ -225,10 +225,24 @@
     }
     // rows: a box on every piece the row runs across, with its lanes (faint while marking)
     const selRow = App.selRow && App.row(App.selRow);
+    const hovRow = !drag && hover && hover.row ? hover.row : null;
+    const allBoxRects = [];
+    if (!marking && !pcsEd) {
+      App.S.rows.filter(r => r.blot === b.id && !r.hidden).forEach(r => r.segs.forEach(sg => {
+        const pc = App.piece(b, sg.piece); if (!pc || sg.x0 == null) return;
+        const pts = segBox(r, sg, pc).pts.map(pt => toScr(pt[0], pt[1]));
+        allBoxRects.push({
+          row: r, sg,
+          x0: Math.min(...pts.map(p => p.x)), x1: Math.max(...pts.map(p => p.x)),
+          y0: Math.min(...pts.map(p => p.y)), y1: Math.max(...pts.map(p => p.y))
+        });
+      }));
+    }
+    lastCapsules = [];
     App.S.rows.filter(r => r.blot === b.id).forEach(row => {
-      const sel = row === selRow, col = App.rowColor(row);
+      const sel = row === selRow, isHov = row === hovRow, col = App.rowColor(row);
       ctx.globalAlpha = marking || pcsEd ? 0.18 : row.hidden ? 0.4 : 1;
-      let last = null;
+      let last = null, lastRect = null, dimBadgeRight = 0;
       row.segs.forEach(sg => {
         const pc = App.piece(b, sg.piece); if (!pc || sg.x0 == null) return;
         const bx = segBox(row, sg, pc), chosen=sel||App.selectedBoxes.has(App.boxId(sg));
@@ -237,19 +251,28 @@
         if (chosen) { ctx.fillStyle = '#2f6feb20'; line(bx.pts, true); ctx.fill(); }
         drawLanes(row, sg, bx, sel, col, line);
         if (!marking && !pcsEd && (!row.hidden || sel)) {
-          const tag = toScr(...bx.pts[0]); ctx.fillStyle = col; ctx.font = `600 10px ${FONT}`; ctx.textAlign = 'left';
-          ctx.fillText(App.boxLabel(sg), tag.x + 4, tag.y + 13);
+          const tag = toScr(...bx.pts[0]), bLbl = App.boxLabel(sg);
+          ctx.font = `700 10px ${FONT}`; ctx.textAlign = 'left';
+          const bw = ctx.measureText(bLbl).width + 6;
+          ctx.fillStyle = 'rgba(255,255,255,.82)'; roundRect(tag.x + 2, tag.y + 2, bw, 13, 3); ctx.fill();
+          ctx.fillStyle = chosen ? '#1f57c3' : col;
+          ctx.fillText(bLbl, tag.x + 5, tag.y + 12);
           if (chosen && App.curStep === 3) {
             const size = App.boxDimensions(row, sg), label = `${Number(size.width.toFixed(1))} × ${Number(size.height.toFixed(1))} px`;
             ctx.font = `600 10px ${FONT}`;
             const labelWidth = ctx.measureText(label).width + 10, left = Math.max(2, Math.min(w - labelWidth - 2, tag.x + 4)), top = Math.max(2, Math.min(h - 19, tag.y - 22));
             ctx.fillStyle = '#ffffffee'; ctx.fillRect(left, top, labelWidth, 18); ctx.fillStyle = '#1f57c3'; ctx.fillText(label, left + 5, top + 12);
+            dimBadgeRight = Math.max(dimBadgeRight, left + labelWidth);
           }
         }
-        if (!last || bx.pts[1][0] > last[0]) last = bx.pts[1];
+        if (!last || bx.pts[1][0] > last[0]) {
+          last = bx.pts[1];
+          const spts = bx.pts.map(pt => toScr(pt[0], pt[1]));
+          lastRect = { x0: Math.min(...spts.map(p => p.x)), x1: Math.max(...spts.map(p => p.x)), y0: Math.min(...spts.map(p => p.y)), y1: Math.max(...spts.map(p => p.y)) };
+        }
       });
-      // (a hidden row keeps its faint box but no label, unless it is selected; marking: no labels)
-      if (last && (!row.hidden || sel) && !marking && !pcsEd) {
+      // Only show full name + exposure capsule when selected or hovered; unselected boxes keep only compact B1 corner tags
+      if (last && (sel || isHov) && (!row.hidden || sel) && !marking && !pcsEd) {
         const p = toScr(last[0], last[1]);
         const on = App.images.get(row.img), ex = on ? App.expoLabel(on) : '';
         const txt = `${App.rowLabel(row).replace(L(/ 行$/, / row$/), '')} · ${on ? (row.img === App.bestSeen(row) ? '★ ' : '') + (ex.length > 10 ? ex.slice(0, 9) + '…' : ex) : ''}`;
@@ -257,10 +280,25 @@
         const limit=Math.max(60,Math.min(220,box.clientWidth*.55));let shown=txt;
         while(shown.length>1&&ctx.measureText(shown+'…').width+12>limit)shown=shown.slice(0,-1);
         if(shown!==txt)shown+='…';
-        const tw=ctx.measureText(shown).width+12,px=Math.max(4,Math.min(p.x+6,box.clientWidth-tw-4));
-        const py=Math.max(4,Math.min(p.y-(px<p.x?24:1),box.clientHeight-22));
-        ctx.fillStyle = col; roundRect(px, py, tw, 18, 6); ctx.fill();
-        ctx.fillStyle = '#fff'; ctx.fillText(shown, px+6, py+13);
+        const tw = ctx.measureText(shown).width + 12, ph = 18;
+        let px = p.x + 6, py = p.y - 1;
+        const hitsOther = (rx, ry) => allBoxRects.some(o => o.row !== row && rx < o.x1 + 2 && rx + tw > o.x0 - 2 && ry < o.y1 + 2 && ry + ph > o.y0 - 2);
+        if (px + tw > box.clientWidth - 4 || hitsOther(px, py)) {
+          const base = lastRect || { x0: p.x - tw, x1: p.x, y0: p.y, y1: p.y + 24 };
+          const candTopX = Math.max(dimBadgeRight ? dimBadgeRight + 6 : 4, Math.min(base.x1 - tw, box.clientWidth - tw - 4));
+          const candTopY = Math.max(4, base.y0 - ph - 4);
+          if (candTopX + tw <= box.clientWidth - 2 && (!dimBadgeRight || candTopX >= dimBadgeRight + 4) && !hitsOther(candTopX, candTopY)) {
+            px = candTopX; py = candTopY;
+          } else {
+            px = Math.max(4, Math.min(base.x0, box.clientWidth - tw - 4));
+            py = Math.min(box.clientHeight - ph - 4, base.y1 + 4);
+          }
+        }
+        px = Math.max(4, Math.min(px, box.clientWidth - tw - 4));
+        py = Math.max(4, Math.min(py, box.clientHeight - ph - 4));
+        ctx.fillStyle = col; roundRect(px, py, tw, ph, 6); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.fillText(shown, px + 6, py + 13);
+        lastCapsules.push({ rowId: row.id, x0: px, y0: py, x1: px + tw, y1: py + ph });
       }
       ctx.globalAlpha = 1;
     });
@@ -279,6 +317,7 @@
     });
     if (marking) drawMarking(b, line);
     if (pcsEd) drawPieceEdit(line);
+    else if (App.curStep === 2 && App.blotSplitActive && App.blotSplitActive(b)) (b.pieces || []).forEach(pc => drawPieceDivider(b, pc, line));
     // a box being drawn (adding a row)
     if (drag && drag.h.type === 'newbox' && drag.moved && drag.cur) {
       const [ua, va] = drag.a, [ub, vb] = WB.toFrame(drag.F, drag.cur.x, drag.cur.y);
@@ -392,15 +431,84 @@
    * new one; Delete takes the selected one away. Applied (the membrane analysed on them) when the mode ends with
    * 应用. ---------- */
   let pedit = null;            // {pcs: [{id, cx, cy, angle, w, h, letter}], sel, changed}
+  let lastCapsules = [];
   const editing = () => App.mode === 'pieces' && pedit;
   function piecesStart() {
     const b = App.blot(App.viewBlot);
     pedit = { pcs: ((b && b.pieces) || []).map(p => ({ id: p.id, cx: p.cx, cy: p.cy, angle: p.angle, w: p.w, h: p.h, letter: p.letter })), sel: null, changed: false };
     fitFull();
   }
+  function syncPiecesIfClean() {
+    if (!editing() || pedit.changed) return;
+    const b = App.blot(App.viewBlot);
+    if (b) pedit.pcs = (b.pieces || []).map(p => ({ id: p.id, cx: p.cx, cy: p.cy, angle: p.angle, w: p.w, h: p.h, letter: p.letter }));
+  }
   // the outlines as edited (apply) or nothing (dropped)
   function piecesEnd(apply) { const e = pedit; pedit = null; draw(); return apply && e && e.changed ? e.pcs : null; }
   const ROT = 26;              // the turning dot: px above the middle of the top edge
+  function dividerFracOf(b, pc) {
+    if (!b || !pc || !App.blotSplitActive || !App.blotSplitActive(b)) return null;
+    if (Number.isFinite(b.dividerFrac) && b.dividerFrac > 0.04 && b.dividerFrac < 0.96) return b.dividerFrac;
+    const orig = App.piece(b, pc.id) || pc;
+    if (orig.roles && orig.roles.length >= 3 && b.dividerLane > 0 && b.dividerLane <= orig.roles.length && (!b.leftLaneCount && !b.rightLaneCount || b.leftLaneCount + 1 + b.rightLaneCount === orig.roles.length)) {
+      const u = orig.u0 + (b.dividerLane - 1) * orig.pitch;
+      return Math.max(0.08, Math.min(0.92, u / Math.max(1, pc.w) + 0.5));
+    }
+    if (b.leftLaneCount > 0 && b.rightLaneCount > 0) {
+      return Math.max(0.08, Math.min(0.92, (b.leftLaneCount + 0.5) / (b.leftLaneCount + 1 + b.rightLaneCount)));
+    }
+    const d = b.dividerLane > 0 ? b.dividerLane : ((b.leftLaneCount || (App.S && App.S.defaultLaneCount) || 4) + 1);
+    const estTot = b.rightLaneCount ? (d + b.rightLaneCount)
+      : (orig.roles && orig.roles.length >= d + 1 ? orig.roles.length
+      : Math.max(d + 1, (b.leftLaneCount || (App.S && App.S.defaultLaneCount)) ? (b.leftLaneCount || App.S.defaultLaneCount) * 2 + 1 : Math.round(pc.w / Math.max(20, orig.pitch || 80)) || (d * 2 - 1)));
+    return Math.max(0.08, Math.min(0.92, (d - 0.5) / Math.max(3, estTot)));
+  }
+  function dividerGeom(b, pc) {
+    const frac = dividerFracOf(b, pc);
+    if (frac == null) return null;
+    const F = pFrame(pc), u = (frac - 0.5) * pc.w;
+    const topImg = WB.toImg(F, u, -pc.h / 2), botImg = WB.toImg(F, u, pc.h / 2);
+    const top = toScr(topImg[0], topImg[1]), bot = toScr(botImg[0], botImg[1]);
+    const vx = bot.x - top.x, vy = bot.y - top.y, vlen = Math.hypot(vx, vy) || 1;
+    const txt = L('⇔ M 分隔', '⇔ M divider');
+    ctx.font = `700 10px ${FONT}`;
+    const pw = Math.ceil(ctx.measureText(txt).width) + 10, ph = 16;
+    const hcX = top.x + (vx / vlen) * Math.min(13, vlen * 0.45), hcY = top.y + (vy / vlen) * Math.min(13, vlen * 0.45);
+    const pill = { x: hcX - pw / 2, y: hcY - ph / 2, w: pw, h: ph };
+    const pL = toScr(...WB.toImg(F, (-pc.w / 2 + u) / 2, -pc.h / 2));
+    const pR = toScr(...WB.toImg(F, (u + pc.w / 2) / 2, -pc.h / 2));
+    const leftTxt = b.leftLaneCount ? L(`左列 · ${b.leftLaneCount} 道`, `Left · ${b.leftLaneCount}`) : L('左列 · 自动', 'Left · auto');
+    const rightTxt = b.rightLaneCount ? L(`右列 · ${b.rightLaneCount} 道`, `Right · ${b.rightLaneCount}`) : L('右列 · 自动', 'Right · auto');
+    return { frac, u, topImg, botImg, top, bot, pill, txt, pL, pR, leftTxt, rightTxt };
+  }
+  function drawPieceDivider(b, pc, line) {
+    const g = dividerGeom(b, pc);
+    if (!g) return;
+    const F = pFrame(pc), bandHalf = Math.max(6, Math.min(pc.w * 0.04, 24));
+    const bandPts = [[g.u - bandHalf, -pc.h / 2], [g.u + bandHalf, -pc.h / 2], [g.u + bandHalf, pc.h / 2], [g.u - bandHalf, pc.h / 2]].map(([u, v]) => WB.toImg(F, u, v));
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.14)'; line(bandPts, true); ctx.fill();
+    const active = (drag && drag.h.type === 'pcdiv') || (hover && hover.type === 'pcdiv');
+    ctx.strokeStyle = active ? '#b45309' : '#d97706';
+    ctx.lineWidth = active ? 2.6 : 2;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath(); ctx.moveTo(g.top.x, g.top.y); ctx.lineTo(g.bot.x, g.bot.y); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = active ? '#d97706' : '#f59e0b';
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.4;
+    roundRect(g.pill.x, g.pill.y, g.pill.w, g.pill.h, 8); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = `700 10px ${FONT}`; ctx.textAlign = 'center';
+    ctx.fillText(g.txt, g.pill.x + g.pill.w / 2, g.pill.y + 11.5);
+    if (pc.w * view.s >= 120) {
+      ctx.font = `600 10px ${FONT}`;
+      [[g.pL, g.leftTxt, '#1e40af'], [g.pR, g.rightTxt, '#92400e']].forEach(([pt, label, fg]) => {
+        const lw = Math.ceil(ctx.measureText(label).width) + 10;
+        const lx = pt.x - lw / 2, ly = pt.y - 19;
+        ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.strokeStyle = 'rgba(148,163,184,0.6)'; ctx.lineWidth = 1;
+        roundRect(lx, ly, lw, 15, 5); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.fillText(label, pt.x, ly + 11);
+      });
+    }
+  }
   function pieceHandles(pc) {
     const F = pFrame(pc);
     const hs = HANDLES.map(([k, a, c]) => Object.assign({ k }, toScr(...WB.toImg(F, -pc.w / 2 + pc.w * a, -pc.h / 2 + pc.h * c))));
@@ -409,6 +517,7 @@
     return hs;
   }
   function drawPieceEdit(line) {
+    const b = App.blot(App.viewBlot);
     pedit.pcs.forEach(pc => {
       const sel = pc.id === pedit.sel, pts = corners(pc);
       ctx.fillStyle = sel ? 'rgba(47,111,235,.10)' : 'rgba(47,111,235,.04)'; line(pts, true); ctx.fill();
@@ -416,6 +525,7 @@
       const t = letterTag(pc);
       ctx.fillStyle = sel ? '#2f6feb' : 'rgba(47,111,235,.85)'; roundRect(t.x, t.y, t.w, t.h, 4); ctx.fill();
       ctx.fillStyle = '#fff'; ctx.font = `700 11px ${FONT}`; ctx.textAlign = 'center'; ctx.fillText(pc.letter || '+', t.x + t.w / 2, t.y + 12);
+      drawPieceDivider(b, pc, line);
       if (!sel) return;
       const hs = pieceHandles(pc), r = hs.pop();
       ctx.strokeStyle = '#2f6feb'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(r.top.x, r.top.y); ctx.lineTo(r.x, r.y); ctx.stroke();
@@ -429,8 +539,19 @@
     }
   }
   function pieceHit(sx, sy) {
+    const b = App.blot(App.viewBlot);
     const sel = pedit.pcs.find(p => p.id === pedit.sel), p = toImg(sx, sy);
+    for (const pc of pedit.pcs) {
+      const g = dividerGeom(b, pc);
+      if (g && sx >= g.pill.x - 3 && sx <= g.pill.x + g.pill.w + 3 && sy >= g.pill.y - 3 && sy <= g.pill.y + g.pill.h + 3) {
+        return { type: 'pcdiv', pc };
+      }
+    }
     if (sel) for (const hd of pieceHandles(sel)) if (Math.hypot(sx - hd.x, sy - hd.y) <= (hd.k === 'rot' ? 9 : 7)) return { type: hd.k === 'rot' ? 'pcrot' : 'pcsize', k: hd.k, pc: sel };
+    for (const pc of pedit.pcs) {
+      const g = dividerGeom(b, pc);
+      if (g && segDist(sx, sy, g.top, g.bot) <= 7) return { type: 'pcdiv', pc };
+    }
     const inside = pedit.pcs.filter(pc => { const [u, v] = WB.toFrame(pFrame(pc), p.x, p.y); return Math.abs(u) <= pc.w / 2 && Math.abs(v) <= pc.h / 2; });
     // the selected one first, then the smallest (a piece drawn inside a big wrong one stays reachable)
     inside.sort((a, c) => (a === sel ? -1 : c === sel ? 1 : a.w * a.h - c.w * c.h));
@@ -438,6 +559,29 @@
   }
   function pieceDrag(d, p, e) {
     const pc = d.h.pc, o = d.orig;
+    if (d.h.type === 'pcdiv') {
+      const b = App.blot(App.viewBlot);
+      if (!b || !pc) return;
+      const F = pFrame(pc), [u] = WB.toFrame(F, p.x, p.y);
+      const frac = Math.round(Math.max(0.08, Math.min(0.92, u / Math.max(1, pc.w) + 0.5)) * 1000) / 1000;
+      b.dividerFrac = frac;
+      b.dividerMode = 'split';
+      const orig = App.piece(b, pc.id) || pc;
+      if (b.leftLaneCount > 0 && b.rightLaneCount > 0) {
+        const totalSlots = b.leftLaneCount + 1 + b.rightLaneCount;
+        const nextLeft = Math.max(1, Math.min(totalSlots - 2, Math.round(frac * totalSlots - 0.5)));
+        b.leftLaneCount = nextLeft;
+        b.rightLaneCount = totalSlots - 1 - nextLeft;
+        b.dividerLane = nextLeft + 1;
+      } else {
+        const estTotal = orig.roles && orig.roles.length >= 3 ? orig.roles.length
+          : Math.max(3, b.leftLaneCount ? b.leftLaneCount * 2 + 1 : (App.S && App.S.defaultLaneCount ? App.S.defaultLaneCount * 2 + 1 : Math.round(pc.w / Math.max(20, orig.pitch || 80)) || 9));
+        b.dividerLane = Math.max(2, Math.min(estTotal - 1, Math.round(frac * estTotal + 0.5)));
+        if (b.leftLaneCount > 0 && !b.rightLaneCount) b.leftLaneCount = b.dividerLane - 1;
+      }
+      if (G.UI && G.UI.syncPieceSplitInputs) G.UI.syncPieceSplitInputs();
+      return;
+    }
     if (d.h.type === 'pcmove') { pc.cx = o.cx + p.x - d.p0.x; pc.cy = o.cy + p.y - d.p0.y; }
     else if (d.h.type === 'pcrot') {
       // the dot moved along the piece as if on a lever half the piece long (pieces lie tilted by a degree or two)
@@ -542,7 +686,7 @@
     App.selectBoxes(ids);
   }
   const CURSORS = { nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize' };
-  const cursorFor = h => (!h ? 'default' : h.type === 'resize' || h.type === 'pcsize' ? CURSORS[h.k] : h.type === 'mark' ? 'ns-resize' : h.type === 'lane' ? 'ew-resize'
+  const cursorFor = h => (!h ? 'default' : h.type === 'resize' || h.type === 'pcsize' ? CURSORS[h.k] : h.type === 'mark' ? 'ns-resize' : h.type === 'lane' || h.type === 'pcdiv' ? 'ew-resize'
     : h.type === 'move' || h.type === 'align' || h.type === 'pcmove' ? 'move' : h.type === 'lanechip' || h.type === 'pcrot' || h.type === 'rotate' ? 'pointer'
     : h.type === 'newmark' || h.type === 'mode' || h.type === 'pcnew' ? 'crosshair' : App.mode ? 'crosshair' : 'grab');
 
@@ -625,10 +769,11 @@
     const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top;
     if (!drag) {
       if (e.target !== cv) return;
+      const prevRow = hover && hover.row, prevType = hover && hover.type;
       hover = hitTest(sx, sy); hover.p = toImg(sx, sy);
       cv.title=hover.row?App.rowLabel(hover.row):'';
       cv.style.cursor = cursorFor(hover);
-      if (App.mode) draw();
+      if (App.mode || hover.row !== prevRow || hover.type !== prevType) draw();
       return;
     }
     if (Math.abs(sx - drag.sx) + Math.abs(sy - drag.sy) > 3) drag.moved = true;      // (a click with a shaky hand moves nothing)
@@ -712,6 +857,11 @@
       return;
     }
     if (d.h.type === 'align') { if (d.moved) alignCommit(); return; }
+    if (d.h.type === 'pcdiv') {
+      if (d.moved) App.commit();
+      draw();
+      return;
+    }
     if (/^pc/.test(d.h.type)) { if (pedit) pieceDrop(d); draw(); if (G.UI.piecesChanged) G.UI.piecesChanged(); return; }
     if (d.h.type === 'pan' && !d.moved && !d.button) { App.selRow = null; App.selSeg = null; App.selLane = null; App.selMark = null; App.emit('select'); }
     if (d.h.type === 'mark') {
@@ -748,6 +898,9 @@
       G.UI.toast(L('已加一道：拖动竖线微调，选中后按 Delete 删除', 'Lane added: drag its line to fine-tune; select it and press Delete to remove it'));
       return;
     }
+  });
+  cv.addEventListener('mouseleave', () => {
+    if (!drag && hover && (hover.row || hover.type === 'pcdiv')) { hover = null; draw(); }
   });
   cv.addEventListener('contextmenu', e => e.preventDefault());
   cv.addEventListener('wheel', e => {
@@ -841,7 +994,7 @@
   App.on(w => {
     if (w === 'loaded') { document.getElementById('dropHint').classList.add('hidden'); fitted = null; resize(); }
     else if (fitted !== App.viewBlot && App.S) fitFull();
-    else draw();
+    else { syncPiecesIfClean(); draw(); }
   });
   // screen positions (canvas px) of a piece's marks while marking: label centre and line middle (tests)
   function probeMarks(pc) {
@@ -851,6 +1004,14 @@
   const scrOf = (pc, u, v) => toScr(...WB.toImg(pFrame(pc), u, v));
   // the pieces being edited: their middles and handles on screen (tests)
   const probePieces = () => (pedit ? pedit.pcs.map(pc => ({ id: pc.id, letter: pc.letter, c: toScr(pc.cx, pc.cy), angle: pc.angle, w: pc.w, h: pc.h, handles: pc.id === pedit.sel ? Object.fromEntries(pieceHandles(pc).map(hd => [hd.k, [hd.x, hd.y]])) : null })) : null);
-  G.View = { draw, fitFull, fitRow, fitPiece, resize, curImage, dispCanvas, probe, probeMarks, probePieces, scrOf, toScr, probeScale: () => view.s, hitAt: hitTest, alignStart, alignEnd,
+  const probeDivider = () => {
+    const b = App.blot(App.viewBlot), pcs = editing() ? pedit.pcs : (b && b.pieces) || [];
+    return pcs.map(pc => {
+      const g = b && dividerGeom(b, pc);
+      return g && { id: pc.id, letter: pc.letter, frac: g.frac, pill: [g.pill.x + g.pill.w / 2, g.pill.y + g.pill.h / 2], mid: [(g.top.x + g.bot.x) / 2, (g.top.y + g.bot.y) / 2] };
+    }).filter(Boolean);
+  };
+  const probeCapsules = () => lastCapsules.slice();
+  G.View = { draw, fitFull, fitRow, fitPiece, resize, curImage, dispCanvas, probe, probeMarks, probePieces, probeDivider, probeCapsules, scrOf, toScr, probeScale: () => view.s, hitAt: hitTest, alignStart, alignEnd,
     alignLive: () => align && Object.assign({}, align.T), piecesStart, piecesEnd, piecesDirty: () => !!pedit?.changed, piecesSel: () => pedit && pedit.pcs.find(p => p.id === pedit.sel) };
 })(window);

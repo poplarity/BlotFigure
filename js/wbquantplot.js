@@ -35,12 +35,22 @@
         bucket = settings.plotStyle === 'bars' ? null : buckets.find(candidate => !candidate.group);
         if (!bucket) { bucket = { label: settings.plotStyle === 'bars' ? names[index] : 'Ungrouped', points: [] }; buckets.push(bucket); }
       }
-      bucket.points.push({ lane, value, name: names[index], row: entry.row.id });
+      const rawMeas = entry.d && entry.d[index];
+      const saturated = scale === 'volume'
+        ? !!(entry.rawSaturated ? entry.rawSaturated[index] : (rawMeas && (rawMeas.saturated || rawMeas.bgSaturated)))
+        : !!(entry.laneSaturated ? entry.laneSaturated[index] : (rawMeas && (rawMeas.saturated || rawMeas.bgSaturated)));
+      const weak = !saturated && (scale === 'volume'
+        ? !!(entry.rawWeak ? entry.rawWeak[index] : (rawMeas && rawMeas.weak))
+        : !!(entry.laneWeak ? entry.laneWeak[index] : (rawMeas && rawMeas.weak)));
+      bucket.points.push({ lane, value, name: names[index], row: entry.row.id, saturated, weak });
     });
     buckets.forEach(bucket => {
-      const count = bucket.points.length;
-      bucket.mean = count ? bucket.points.reduce((sum, point) => sum + point.value, 0) / count : null;
-      bucket.sd = count > 1 ? Math.sqrt(bucket.points.reduce((sum, point) => sum + (point.value - bucket.mean) ** 2, 0) / (count - 1)) : null;
+      bucket.statPoints = settings.includeSaturatedInStats ? bucket.points : bucket.points.filter(point => !point.saturated);
+      bucket.saturatedExcluded = bucket.points.length - bucket.statPoints.length;
+      bucket.saturatedIncluded = settings.includeSaturatedInStats ? bucket.points.filter(point => point.saturated).length : 0;
+      const count = bucket.statPoints.length;
+      bucket.mean = count ? bucket.statPoints.reduce((sum, point) => sum + point.value, 0) / count : null;
+      bucket.sd = count > 1 ? Math.sqrt(bucket.statPoints.reduce((sum, point) => sum + (point.value - bucket.mean) ** 2, 0) / (count - 1)) : null;
       bucket.summary = useGroups && !!bucket.group && settings.sampleUnit === 'independent';
     });
     const control = global.BApp.row(entry.control);
@@ -64,8 +74,16 @@
       : settings.sampleUnit === 'independent' ? 'Independent samples; individual lanes (no grouped summary)'
         : settings.sampleUnit === 'technical' ? 'Technical measurements; no biological summary' : 'Points are measurements; independence not confirmed'];
     const measured = buckets.reduce((sum, bucket) => sum + bucket.points.length, 0);
+    const satPoints = buckets.reduce((sum, bucket) => sum + bucket.points.filter(point => point.saturated).length, 0);
+    const weakPoints = buckets.reduce((sum, bucket) => sum + bucket.points.filter(point => point.weak).length, 0);
     if (settings.plotStyle === 'bars' && !summary) notes.push('Individual-lane bars; no grouped summary');
     notes.push(`${measured}/${block.lanes.length} measured; ${exclusions.length} excluded`);
+    if (satPoints > 0) {
+      notes.push(settings.includeSaturatedInStats
+        ? `Warning: ${satPoints} saturated lane${satPoints === 1 ? '' : 's'} (hollow triangles) included in group mean/SD by user setting`
+        : `* Warning: ${satPoints} saturated lane${satPoints === 1 ? '' : 's'} (hollow triangles) shown as values, excluded from group mean/SD by default`);
+    }
+    if (weakPoints > 0) notes.push(`Note: includes ${weakPoints} low-signal lane${weakPoints === 1 ? '' : 's'} (SNR < 3 or <= 0)`);
     if (block.overlapping) notes.push('Overlapping groups: showing individual lanes');
     if (measured === 0) notes.push('No valid values. Check loading control and reference.');
     const captionLines = notes.flatMap(note => wrap(note, Math.floor((width - 30) / 4.5)));
@@ -102,16 +120,29 @@
           const upper = yPosition(bucket.mean + bucket.sd), lower = yPosition(bucket.mean - bucket.sd);
           content += `<path class="q-plot-error" d="M ${centre} ${upper} V ${lower} M ${centre - 4} ${upper} H ${centre + 4} M ${centre - 4} ${lower} H ${centre + 4}" fill="none" stroke="${colour}" stroke-width="1"/>`;
         }
-        content += `<text x="${centre}" y="${top - 6}" text-anchor="middle" font-size="8">n=${bucket.points.length}</text>`;
+        content += `<text x="${centre}" y="${top - 6}" text-anchor="middle" font-size="8">n=${bucket.statPoints.length}${bucket.saturatedExcluded ? '*' : ''}</text>`;
+      } else if (bucket.summary && bucket.saturatedExcluded > 0) {
+        content += `<text x="${centre}" y="${top - 6}" text-anchor="middle" font-size="8" fill="#b45309">n=0*</text>`;
       }
       bucket.points.forEach((point, pointIndex) => {
         const offset = bucket.points.length < 2 ? 0 : ((pointIndex % 5) - Math.min(bucket.points.length - 1, 4) / 2) * 4;
         const selected = options.highlight && options.highlight.row === entry.row.id && options.highlight.lane === point.lane;
+        const cx = centre + offset, cy = yPosition(point.value);
         if (settings.plotStyle === 'bars' && !bucket.summary) {
-          const halfWidth = Math.min(13, spacing * 0.28), valueY = yPosition(point.value);
-          content += `<rect class="q-plot-bar" data-lane="${point.lane}" data-value="${point.value}" x="${centre + offset - halfWidth}" y="${Math.min(valueY, yPosition(0))}" width="${halfWidth * 2}" height="${Math.abs(valueY - yPosition(0))}" fill="${colour}" fill-opacity="0.18" stroke="${colour}" stroke-width="0.8"/>`;
+          const halfWidth = Math.min(13, spacing * 0.28), valueY = cy;
+          const barStroke = point.saturated ? '#d97706' : colour;
+          const barDash = point.saturated ? ' stroke-dasharray="3 2"' : '';
+          content += `<rect class="q-plot-bar${point.saturated ? ' q-plot-bar-sat' : ''}" data-lane="${point.lane}" data-value="${point.value}" x="${cx - halfWidth}" y="${Math.min(valueY, yPosition(0))}" width="${halfWidth * 2}" height="${Math.abs(valueY - yPosition(0))}" fill="${colour}" fill-opacity="${point.saturated ? '0.1' : '0.18'}" stroke="${barStroke}" stroke-width="${point.saturated ? '1.1' : '0.8'}"${barDash}/>`;
         }
-        content += `<circle class="q-plot-point" data-row="${escape(entry.row.id)}" data-lane="${point.lane}" data-value="${point.value}" cx="${centre + offset}" cy="${yPosition(point.value)}" r="${selected ? 4 : 2.8}" fill="${colour}" stroke="${selected ? '#111' : '#fff'}" stroke-width="${selected ? 1.5 : 0.6}" tabindex="0" role="button" aria-label="${escape(point.name + ': ' + format(point.value))}"><title>${escape(point.name)}: ${escape(format(point.value))}</title></circle>`;
+        if (point.saturated) {
+          const rTri = selected ? 4.8 : 3.6;
+          const pts = `${cx.toFixed(2)},${(cy - rTri).toFixed(2)} ${(cx + rTri * 0.95).toFixed(2)},${(cy + rTri * 0.78).toFixed(2)} ${(cx - rTri * 0.95).toFixed(2)},${(cy + rTri * 0.78).toFixed(2)}`;
+          const lbl = `${point.name}: ${format(point.value)} (saturated warning)`;
+          content += `<polygon class="q-plot-point q-plot-point-sat" data-saturated="1" data-row="${escape(entry.row.id)}" data-lane="${point.lane}" data-value="${point.value}" points="${pts}" fill="#ffffff" stroke="${selected ? '#111' : '#d97706'}" stroke-width="${selected ? 1.8 : 1.4}" tabindex="0" role="button" aria-label="${escape(lbl)}"><title>${escape(lbl)}</title></polygon>`;
+        } else {
+          const lbl = `${point.name}: ${format(point.value)}${point.weak ? ' (low signal)' : ''}`;
+          content += `<circle class="q-plot-point${point.weak ? ' q-plot-point-weak' : ''}" data-row="${escape(entry.row.id)}" data-lane="${point.lane}" data-value="${point.value}" cx="${cx}" cy="${cy}" r="${selected ? 4 : 2.8}" fill="${colour}" stroke="${selected ? '#111' : '#fff'}" stroke-width="${selected ? 1.5 : 0.6}" tabindex="0" role="button" aria-label="${escape(lbl)}"><title>${escape(lbl)}</title></circle>`;
+        }
       });
       content += `<path d="M ${centre} ${base} V ${base + 4}" stroke="#222" stroke-width="0.8"/>`;
       content += textLines(bucket.label, centre, base + 15, 10, 'text-anchor="middle" font-size="8"');
@@ -128,8 +159,12 @@
     const columnWidth = Math.max(300, ...panels.map(item => item.width));
     const rowHeight = Math.max(270, ...panels.map(item => item.height));
     const width = columnWidth * columns + gap * (columns - 1), height = Math.max(1, Math.ceil(panels.length / columns)) * (rowHeight + gap) - gap;
-    const description = panels.map(item => `${item.result.entry.row.name || 'Unnamed protein'}: ${item.source}. ${item.result.exclusions.length} excluded. `
-      + item.result.exclusions.map(excluded => `Lane ${excluded.lane}: ${excluded.reason}`).join('; ')).join('\n');
+    const description = panels.map(item => {
+      const satN = item.result.buckets.reduce((s, b) => s + b.points.filter(p => p.saturated).length, 0);
+      const satNote = satN ? ` ${satN} saturated (${item.result.block.settings.includeSaturatedInStats ? 'included in group stats' : 'excluded from group stats'}).` : '';
+      return `${item.result.entry.row.name || 'Unnamed protein'}: ${item.source}.${satNote} ${item.result.exclusions.length} excluded. `
+        + item.result.exclusions.map(excluded => `Lane ${excluded.lane}: ${excluded.reason}`).join('; ');
+    }).join('\n');
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}pt" height="${height}pt" viewBox="0 0 ${width} ${height}" role="img" aria-label="Quantitative Western blot plots"><title>Quantitative Western blot plots</title><desc>${escape(description)}</desc><rect width="${width}" height="${height}" fill="white"/><g font-family="Arial, Helvetica, sans-serif" fill="#222">`
       + panels.map((item, index) => `<g class="q-plot-panel" data-row="${escape(item.result.entry.row.id)}" transform="translate(${(index % columns) * (columnWidth + gap)} ${Math.floor(index / columns) * (rowHeight + gap)})">${item.content}</g>`).join('') + '</g></svg>';
     return { svg, width, height, panels, description };

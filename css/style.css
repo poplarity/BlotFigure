@@ -881,3 +881,47 @@ button.pc-blot:focus-visible { outline:2px solid #2f6feb; outline-offset:2px; }
 .annotation-weight-field{display:inline-flex;align-items:center;gap:5px;font-size:12px}
 .annotation-weight{width:auto!important;min-width:96px;background-color:#fff!important;color:var(--text)!important}
 @media(max-width:640px){.marker-model-columns{grid-template-columns:1fr}.marker-model-results{max-height:180px}}
+
+/* Step 2 visual sample layout cards & middle-Marker split controls */
+.strip-layout-guide{margin:10px 0 12px;display:flex;flex-direction:column;gap:8px}
+.strip-mode-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.strip-mode-card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:8px 9px;border:1.5px solid var(--line,#dce3ec);border-radius:8px;background:#fff;color:var(--text);text-align:left;cursor:pointer;transition:border-color .14s,background-color .14s,box-shadow .14s}
+.strip-mode-card:hover{border-color:#93b4f5;background:#f8fbff}
+.strip-mode-card.on{border-color:var(--accent,#2f6feb);background:var(--accent-bg,#eef4ff);box-shadow:0 0 0 1px rgba(47,111,235,.15)}
+.strip-mode-svg{width:100%;height:auto;max-height:34px;display:block;border-radius:4px}
+.strip-mode-card strong{font-size:12px;line-height:1.35;color:var(--text)}
+.strip-mode-card small{font-size:11.5px;line-height:1.35;color:var(--muted)}
+.split-fields{background:#fffdf7;border-color:#f3d28e}
+.split-lane-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:6px}
+.split-lane-grid label{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--text);min-width:0}
+.split-lane-grid label span{line-height:1.25;overflow-wrap:anywhere}
+.split-lane-grid input.num{width:100%!important;min-width:0;box-sizing:border-box}
+.split-preview-hint{margin:4px 0 0;padding:6px 8px;border-radius:6px;background:#fef3c7;color:#78350f;font-size:12px;line-height:1.45}
+@media(max-width:1180px){.strip-mode-cards{grid-template-columns:1fr}}
+
+/* Unify crop height buttons & popover */
+.add-row-btns{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.unify-h-btn{border-color:#93b4f5;color:#1d4ed8;background:#f4f8ff;font-weight:600;white-space:nowrap}
+.unify-h-btn:hover:not(:disabled){background:#e5effe;border-color:#5b8def}
+.box-selection-bar button.unify-sel-btn{background:#2563eb;color:#fff;border-color:#1d4ed8;font-weight:600}
+.box-selection-bar button.unify-sel-btn:hover{background:#1d4ed8}
+.unify-height-pop{min-width:250px;max-width:320px}
+.unify-height-pop h4{margin:0 0 8px}
+.uh-group{display:flex;flex-direction:column;gap:5px;margin:8px 0;padding:8px 9px;border:1px solid var(--line,#dce3ec);border-radius:7px;background:#fafbfd}
+.uh-title{font-size:11.5px;font-weight:600;color:var(--muted);margin-bottom:2px}
+.uh-opt{display:flex;align-items:center;gap:6px;font-size:12.5px;line-height:1.4;cursor:pointer}
+.uh-opt input[type="radio"]{margin:0;flex:none}
+.uh-custom input.num{width:62px!important;padding:3px 6px}
+
+/* Saturated & low-signal quantification badges and highlights */
+.qtable td.qsat{background:#fffbeb}
+.qtable tr.sel td.qsat{background:#fef3c7}
+.qtable td.qsat .qbar i{background:#d97706}
+.qtable td.qweak .qbar i{background:#94a3b8}
+.qbadge{display:inline-block;font-style:normal;font-size:10px;line-height:1.2;padding:1px 4px;margin-left:3px;border-radius:4px;vertical-align:middle;font-weight:700}
+.qbadge.sat{background:#fef3c7;color:#b45309;border:1px solid #f59e0b}
+.qbadge.weak{background:#f1f5f9;color:#64748b;border:1px solid #cbd5e1;font-weight:600}
+.qstat-note{display:inline-block;font-size:10.5px;color:#b45309;font-weight:500}
+.qstat-note.sat-in{color:#9a3412}
+.qd-line.qd-sat{color:#b45309}
+.qd-line.qd-weak{color:#64748b}

@@ -89,8 +89,8 @@ export async function quantChecks(browser, base) {
                    WB.linearVerdict(fit([{ x: 1, y: 10 }, { x: 2, y: 20 }]))]
       };
       return { series, rel, faint: { strong: f[0].volume, blank: f[1].volume },
-        sat: { clean: { f: sat[0].excludedFrac, ok: sat[0].quantifiable },
-               clipped: { f: sat[1].excludedFrac, ok: sat[1].quantifiable, sat: sat[1].saturated } },
+        sat: { clean: { f: sat[0].excludedFrac, ok: sat[0].quantifiable, vol: sat[0].volume },
+               clipped: { f: sat[1].excludedFrac, ok: sat[1].quantifiable, sat: sat[1].saturated, vol: sat[1].volume } },
         widths: { wide: wide[0].widthPx, narrow: narrow[0].widthPx },
         grades, laneW: { band: band.widthPx, lane: lane.widthPx, vol: lane.volume }, fits };
     });
@@ -101,8 +101,8 @@ export async function quantChecks(browser, base) {
       JSON.stringify({ volumes: eng.series.map(v => +v.toFixed(1)), relative: eng.rel.map(v => +v.toFixed(3)) }));
     check('a blank lane integrates to about zero instead of a positive floor',
       Math.abs(eng.faint.blank) < Math.abs(eng.faint.strong) * 0.12, JSON.stringify(eng.faint));
-    check('a clipped band reports its excluded fraction and is not quantifiable',
-      eng.sat.clipped.sat && eng.sat.clipped.f > 0.02 && !eng.sat.clipped.ok && eng.sat.clean.ok, JSON.stringify(eng.sat));
+    check('a clipped band reports its saturated fraction while still integrating recorded ceiling values',
+      eng.sat.clipped.sat && eng.sat.clipped.f > 0.02 && eng.sat.clipped.ok && eng.sat.clipped.vol > eng.sat.clean.vol && eng.sat.clean.ok, JSON.stringify(eng.sat));
     check('the integration width follows the band profile (a narrow band is not read as wide)',
       eng.widths.narrow < eng.widths.wide * 0.75, JSON.stringify(eng.widths));
     check('16-bit is ok, 8-bit is flagged as display-scaled, an unknown depth is not assumed',

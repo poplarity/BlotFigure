@@ -32,10 +32,10 @@ export async function redetectChecks(browser,base){
   });
   await check('repeated detection honours changed parameters and the explicit keep-boxes action preserves edits',async()=>{
    await page.evaluate(()=>UI.openStep(2));await page.fill('#defaultLanesBefore','4');await page.locator('#defaultLanesBefore').press('Tab');
-   await page.locator('#dividerLane').evaluate(el=>el.closest('details').open=true);await page.fill('#dividerLane','5');await page.locator('#dividerLane').press('Tab');
+   await page.click('#stripModeSplit');await page.fill('#dividerLane','5');await page.locator('#dividerLane').press('Tab');
    await page.click('#vmPcNext');await page.waitForFunction(()=>BApp.curStep===3);
    assert(await page.evaluate(()=>{const b=BApp.S.blots[0],rs=BApp.S.rows.filter(r=>r.blot===b.id);return rs.length===6&&b.laneCountAtDetection===4&&rs.every(r=>r.segs[0].lanes.length===4);}));
-   const before=await page.evaluate(()=>JSON.stringify(BApp.S.rows));await page.evaluate(()=>UI.openStep(2));await page.fill('#defaultLanesBefore','3');await page.locator('#defaultLanesBefore').press('Tab');await page.click('#next2');await page.waitForFunction(()=>BApp.curStep===3);assert.equal(await page.evaluate(()=>JSON.stringify(BApp.S.rows)),before);
+   const before=await page.evaluate(()=>JSON.stringify(BApp.S.rows));await page.evaluate(()=>UI.openStep(2));await page.click('#stripModeContinuous');await page.fill('#defaultLanesBefore','3');await page.locator('#defaultLanesBefore').press('Tab');await page.click('#next2');await page.waitForFunction(()=>BApp.curStep===3);assert.equal(await page.evaluate(()=>JSON.stringify(BApp.S.rows)),before);
   });
   await check('deleting every box in a group does not disable regeneration; failed reruns are atomic',async()=>{
    await page.evaluate(()=>{const b=BApp.S.blots[0];BApp.S.rows.filter(r=>r.blot===b.id).slice().forEach(r=>r.segs.slice().forEach(s=>BApp.deleteBox(r,s)));BApp.commit();UI.openStep(2);});

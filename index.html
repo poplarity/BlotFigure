@@ -98,11 +98,59 @@
         <div class="sec-head"><span class="sec-n">2</span><span data-en="Strips">检查膜条</span><span class="sec-status" id="stPieces"></span></div>
         <div class="step-sum" id="sum2"></div>
         <div class="step-body">
-          <p class="lead" data-en-html="The <b>blue boxes</b> on the marker picture in the middle are the strips found (one box per strip when a membrane was cut). Each should just enclose its strip. Fix them right on the picture:">中间 Marker 图上的<b>蓝框</b>是找到的膜条（一张膜剪成几条时每条一个框），要刚好框住每一条膜。不对就直接在图上改：</p>
-          <ul class="howto"><li data-en-html="<b>Drag a box</b>: move"><b>拖动蓝框</b>：移动</li><li data-en-html="<b>Drag an edge or corner</b>: resize"><b>拖边、角</b>：改大小</li><li data-en-html="<b>Drag the ↻ above</b>: rotate"><b>拖上方的 ↻</b>：旋转</li><li data-en-html="<b>Drag on empty space</b>: add one"><b>在空白处拖出</b>：加一条</li><li data-en-html="<b>Select + Delete</b>: remove"><b>选中后 Delete</b>：删掉</li></ul>
+          <p class="lead" data-en-html="Check that each <b>blue box</b> in the middle encloses one membrane strip, then choose how samples are arranged before generating protein boxes.">先核对中间图上的<b>蓝框</b>是否刚好框住每条膜，再在下方选定样本排布方式后生成蛋白框。</p>
           <div id="pieceList"></div>
-          <div class="lane-default"><label for="defaultLanesBefore" data-en="Expected lanes (reference)">预计泳道数（参考）</label><div class="field inline"><input id="defaultLanesBefore" type="number" class="num" min="1" max="60" step="1" placeholder="自动" data-en-placeholder="Auto"><span class="hint" data-en="Fill this before generating boxes">建议先填写，再生成蛋白框</span></div><p class="hint" data-en="Each region is detected independently: 8-lane and 4-lane regions keep their own counts. The reference helps when signal is unclear; it never splits a continuous band region.">各区域独立识别：同图的 8 道、4 道分别保留，不会强制统一。信号不清时才参考此值，不会据此拆开连续条带。</p></div>
-          <details class="adv"><summary data-en="Marker between lane blocks? (optional)">中间有分隔用的 Marker？（可选）</summary><div class="field inline"><label for="dividerLane" data-en="Marker lane in this group">本组 Marker 是第</label><input id="dividerLane" type="number" min="1" max="60" class="num" placeholder="—"><span data-en="lane, counted from the left">道（从左数）</span></div><p class="hint" data-en="For 4 samples + marker + 4 samples, set 4 lanes per box and divider 5. Applies to each strip in this image group on next detection. Leave blank when positions vary; only locally supported band regions become candidates; add missed regions manually in the next step.">例如 4 道样本 + Marker + 4 道样本：每框填 4，分隔填 5。下次识别时应用到本图片组各膜条；位置不同则留空。只生成有局部条带支持的候选；漏检可在下一步手动加框。</p></details>
+          <details class="adv"><summary data-en="Strip box editing gestures">膜条蓝框调整手势</summary>
+            <ul class="howto"><li data-en-html="<b>Drag a box</b>: move"><b>拖动蓝框</b>：移动</li><li data-en-html="<b>Drag an edge or corner</b>: resize"><b>拖边、角</b>：改大小</li><li data-en-html="<b>Drag the ↻ above</b>: rotate"><b>拖上方的 ↻</b>：旋转</li><li data-en-html="<b>Drag on empty space</b>: add one"><b>在空白处拖出</b>：加一条</li><li data-en-html="<b>Select + Delete</b>: remove"><b>选中后 Delete</b>：删掉</li></ul>
+          </details>
+          <div class="strip-layout-guide">
+            <div class="sub-title" data-en="Sample layout on each strip">每条膜上的样本排布</div>
+            <div class="strip-mode-cards" role="radiogroup" aria-label="每条膜上的样本排布" data-en-aria-label="Sample layout on each strip">
+              <button type="button" class="strip-mode-card on" id="stripModeContinuous" data-divider-mode="continuous" role="radio" aria-checked="true">
+                <svg class="strip-mode-svg" viewBox="0 0 120 34" aria-hidden="true">
+                  <rect x="3" y="4" width="114" height="26" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+                  <rect x="11" y="13" width="11" height="8" rx="1.5" fill="#3b82f6"/>
+                  <rect x="28" y="13" width="11" height="8" rx="1.5" fill="#3b82f6"/>
+                  <rect x="45" y="13" width="11" height="8" rx="1.5" fill="#3b82f6"/>
+                  <rect x="62" y="13" width="11" height="8" rx="1.5" fill="#3b82f6"/>
+                  <rect x="79" y="13" width="11" height="8" rx="1.5" fill="#3b82f6"/>
+                  <rect x="96" y="13" width="11" height="8" rx="1.5" fill="#3b82f6"/>
+                </svg>
+                <strong data-en="Continuous sample row">连续一排样本</strong>
+                <small data-en="No middle Marker; one figure column">中间无 Marker 隔开，单列成图</small>
+              </button>
+              <button type="button" class="strip-mode-card" id="stripModeSplit" data-divider-mode="split" role="radio" aria-checked="false">
+                <svg class="strip-mode-svg" viewBox="0 0 120 34" aria-hidden="true">
+                  <rect x="3" y="4" width="114" height="26" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+                  <rect x="9" y="13" width="9" height="8" rx="1.5" fill="#2563eb"/>
+                  <rect x="22" y="13" width="9" height="8" rx="1.5" fill="#2563eb"/>
+                  <rect x="35" y="13" width="9" height="8" rx="1.5" fill="#2563eb"/>
+                  <rect x="48" y="13" width="9" height="8" rx="1.5" fill="#2563eb"/>
+                  <rect x="61" y="5" width="12" height="24" fill="#fef3c7"/>
+                  <line x1="67" y1="5" x2="67" y2="29" stroke="#d97706" stroke-width="1.6" stroke-dasharray="3 2"/>
+                  <text x="67" y="20" text-anchor="middle" font-size="8" font-weight="700" fill="#b45309">M</text>
+                  <rect x="78" y="13" width="10" height="8" rx="1.5" fill="#0f766e"/>
+                  <rect x="92" y="13" width="10" height="8" rx="1.5" fill="#0f766e"/>
+                  <rect x="105" y="13" width="8" height="8" rx="1.5" fill="#0f766e"/>
+                </svg>
+                <strong data-en="Middle Marker splits left & right">中间有 Marker 分隔左右两半</strong>
+                <small data-en="Auto-split into two side-by-side columns">左右道数可不同，自动并列成两列</small>
+              </button>
+            </div>
+            <div class="lane-default" id="stripContinuousFields">
+              <label for="defaultLanesBefore" data-en="Expected lanes per strip (optional)">每条膜预计几道（可选）</label>
+              <div class="field inline"><input id="defaultLanesBefore" type="number" class="num" min="1" max="60" step="1" placeholder="自动" data-en-placeholder="Auto"><span class="hint" data-en="Leave blank for automatic counting">留空则按条带自动计数</span></div>
+              <p class="hint" data-en="Each region keeps its own count (e.g. 8-lane and 4-lane regions can coexist). The reference only helps when bands are faint.">各区域独立计数（同图 8 道、4 道可并存）；仅在条带模糊时参考此值。</p>
+            </div>
+            <div class="lane-default split-fields hidden" id="stripSplitFields">
+              <div class="split-lane-grid">
+                <label for="leftLanesBefore"><span data-en="Left lanes">左侧样本道数</span><input id="leftLanesBefore" type="number" class="num" min="1" max="60" step="1" placeholder="自动" data-en-placeholder="Auto"></label>
+                <label for="dividerLane"><span data-en="Marker lane #">Marker 第几道</span><input id="dividerLane" type="number" min="1" max="61" step="1" class="num" placeholder="5"></label>
+                <label for="rightLanesBefore"><span data-en="Right lanes">右侧样本道数</span><input id="rightLanesBefore" type="number" class="num" min="1" max="60" step="1" placeholder="自动" data-en-placeholder="Auto"></label>
+              </div>
+              <p class="split-preview-hint" id="dividerPreviewHint"></p>
+            </div>
+          </div>
           <div class="step-next"><div id="rebuildGroupTools" class="hidden"><button class="btn primary big" id="btnRebuildGroup" data-en="Detect this group again">按当前设置重新识别本组蛋白框</button><p class="hint" data-en="Uses the strip boxes, lane count and divider above. Replaces this group's protein boxes and their edits; other groups stay unchanged. Ctrl+Z restores the previous boxes.">按当前膜条范围、泳道数和分隔设置重跑，替换本组的蛋白框及其编辑；其他图片组不变。Ctrl+Z 可恢复原来的框。</p></div><button class="btn primary big" id="next2" data-en="Strips are right. Next: protein boxes →">膜条对了，下一步：生成蛋白框 →</button></div>
         </div>
       </section>
@@ -111,7 +159,7 @@
         <div class="sec-head"><span class="sec-n">3</span><span data-en="Protein boxes">调整蛋白框</span><span class="sec-status" id="stRows"></span></div>
         <div class="step-sum" id="sum3"></div>
         <div class="step-body">
-          <div class="add-row"><button class="btn sm" id="btnAddRow" data-en="+ Add a protein box">+ 添加一个蛋白框</button><span class="hint" data-en="Click this button, then click on the membrane to place a box, or drag out any size. Drag on empty space to select boxes; Backspace deletes selected boxes. Space or right-drag pans.">先点按钮，再在膜图上点一下放置；也可按住拖出任意大小。空白处左键拖动可多选，退格批量删除；空格或右键拖动平移。</span></div>
+          <div class="add-row"><div class="add-row-btns"><button class="btn sm" id="btnAddRow" data-en="+ Add a protein box">+ 添加一个蛋白框</button><button class="btn sm unify-h-btn" id="btnUnifyHeightStep3" data-en="Unify crop height">统一裁切高度</button></div><span class="hint" data-en="Click this button, then click on the membrane to place a box, or drag out any size. Drag on empty space to select boxes; Backspace deletes selected boxes. Space or right-drag pans.">先点按钮，再在膜图上点一下放置；也可按住拖出任意大小。空白处左键拖动可多选，退格批量删除；空格或右键拖动平移。</span></div>
           <p class="lead" data-en-html="Each coloured box is one protein's area in the figure; the figure is on the right. <b>Click a box</b> to select it: drag an edge or corner to resize, drag inside to move, drag the <b>↻</b> above to tilt. If the lane lines are off, drag the <b>leftmost and rightmost</b> onto the lane centres. Click a row below for its exposure, lane count and columns.">每个彩色框是一个蛋白在成图里的范围，右边就是成图。<b>点框</b>选中：拖边、角改大小，拖框内部移动，拖上方的 <b>↻</b> 旋转；泳道线没对准就把<b>最左、最右</b>两条拖到泳道中心。点下面的一行看曝光、泳道数和列。</p>
           <div class="lane-default compact"><label for="defaultLanesNew" data-en="Lane reference / new-box default">识别参考 / 新框默认道数</label><div class="field inline"><input id="defaultLanesNew" type="number" class="num" min="1" max="60" step="1" placeholder="自动" data-en-placeholder="Auto"><button class="btn sm" id="applyDefaultLanes" data-en="Apply count to existing boxes">统一已有框的条数</button></div><p class="hint" id="defaultLanesHint"></p></div>
           <details class="adv"><summary data-en="How are boxes and exposures chosen?">蛋白框和曝光是怎么选的？</summary><p class="hint" data-en="Detection combines usable, unsaturated signals across exposures to locate bands. Each independent region then chooses one exposure by signal, noise and saturation. The figure always uses that single exposure, never a blended image. Regions are located before lane counting. Clear regions keep their own counts; expected lanes only help with uncertain signal. Review weak candidates by hand.">定位时综合各曝光中可用、未饱和的信号寻找条带，再根据每个独立区域的信号、噪声和饱和情况推荐一张曝光。成图始终取自所选的单张曝光，不混合像素。先找区域，再独立数泳道；预设仅辅助信号不清的区域，不据此切框或强制统一条数。弱候选需人工核对。</p></details>
@@ -246,6 +294,8 @@
         <div id="qReferences"></div>
         <div class="qrow"><label for="qSampleUnit" data-en="Measurements">样本类型</label><select id="qSampleUnit"><option value="unconfirmed" data-en="Independence not confirmed">尚未确认独立性</option><option value="independent" data-en="Independent samples">各道为独立样本</option><option value="technical" data-en="Technical repeats">同一样本的技术重复</option></select></div>
         <p class="hint" data-en="A lane is not automatically an independent replicate. Group means and SD are plotted only after you confirm independent samples.">泳道不自动等于独立重复；确认各道为独立样本后，才绘制组均值与 SD。</p>
+        <label class="qcheck-option" for="qIncludeSat"><input type="checkbox" id="qIncludeSat"><span data-en="Include saturated lanes in group mean / SD (excluded by default)">分组均值 / SD 计入过曝泳道（默认不计入）</span></label>
+        <p class="hint" data-en="Saturated lanes always show their measured values and warning markers. Leave unticked so clipped values do not bias group means.">过曝泳道始终照常显示数值与警示标记；默认不勾选，避免饱和截断值拉偏组均值。</p>
       </section>
       <section class="qsec">
         <div class="qsec-h"><span class="qnum">3</span><span data-en="Quantitative plot">定量图</span></div>
@@ -288,6 +338,7 @@
         <div class="seg" id="imgTabs"></div>
         <span class="flex"></span>
         <span id="boxDimensions" class="box-dimensions hidden"></span>
+        <button class="btn sm ghost unify-h-btn hidden" id="btnUnifyHeightStage" title="把各蛋白框统一为相同原图裁切高度（不拉伸像素）" data-en-title="Unify source-pixel crop height across protein boxes (no pixel stretching)" data-en="Unify crop height">统一裁切高度</button>
         <button class="btn sm ghost" id="fitFull" title="整张膜（滚轮缩放，空格或右键拖动平移）" data-en-title="Whole membrane (wheel zooms; Space or right-drag pans)" data-en="Fit">全图</button>
         <button class="btn sm ghost" id="fitSel" title="放大到选中的那一行的框" data-en-title="Zoom to the selected row's boxes" data-en="Selected">选中行</button>
         <span class="zoomlabel" id="zoomLabel"></span>
@@ -301,7 +352,7 @@
       </div>
       <div id="editorBox" tabindex="0">
         <canvas id="editor"></canvas>
-        <div id="boxSelectionBar" class="box-selection-bar hidden"><span id="boxSelectionCount"></span><button id="deleteSelectedBoxes" data-en="Delete selected">删除所选</button><span data-en="Backspace / Delete · Esc clears selection">退格 / Delete 删除 · Esc 取消选择</span></div>
+        <div id="boxSelectionBar" class="box-selection-bar hidden"><span id="boxSelectionCount"></span><button type="button" class="unify-sel-btn" id="unifySelectedBoxes" data-en="Unify selected height">统一所选高度</button><button id="deleteSelectedBoxes" data-en="Delete selected">删除所选</button><span data-en="Backspace / Delete · Esc clears selection">退格 / Delete 删除 · Esc 取消选择</span></div>
         <div id="ladderCard" class="ladder-card hidden"></div>
         <div id="viewBanner" class="mode-banner hidden"><span id="viewModeText"></span><span id="viewModeExtra"></span><button id="viewModeCancel" data-en="Cancel (Esc)">取消 (Esc)</button></div>
         <div id="dropHint"><div class="dh-icon">▤</div><div class="dh-text" data-en="Drop pictures here">把图片拖到这里</div><div class="dh-sub" data-en="Several at once: every exposure + the white-light (or merged) picture">多张一起拖：各次曝光 + 白光图（或复合图）</div></div>
@@ -402,7 +453,7 @@
   <ul>
     <li data-en="Only linear whole-image adjustments; each row comes from a single picture; never splice different exposures or membranes within one row.">只做整图线性调整；一行只来自一张图，不在一行内拼接不同曝光或不同膜。</li>
     <li data-en="The loading control should be on the same membrane as the target protein; the tool checks and warns.">内参应与目标蛋白在同一张膜上，工具会检查并提示。</li>
-    <li data-en="Saturated bands cannot be quantified. Export the uncropped originals for the supplement (the pictures as taken, not aligned or rotated, boxes drawn where the bands really are); legend hints are generated automatically.">过曝条带不可定量；导出未裁切原图作为补充材料（用拍摄的原图，不做对齐或旋转，框画在条带实际所在的位置），图注提示会自动生成。</li>
+    <li data-en="Saturated bands carry clipping warnings and are excluded from group means by default; prefer an unsaturated shorter exposure whenever available. Export the uncropped originals for the supplement (the pictures as taken, not aligned or rotated, boxes drawn where the bands really are); legend hints are generated automatically.">过曝条带在定量中会醒目标注提醒且默认不计入分组均值，建议优先选未饱和短曝光；导出未裁切原图作为补充材料（用拍摄的原图，不做对齐或旋转，框画在条带实际所在的位置），图注提示会自动生成。</li>
   </ul>
   <p class="muted small" data-en="Shortcuts: Ctrl+Z undo · Space+drag or right-drag pan · wheel zoom · with a row selected: ↑↓ move the box, [ ] turn 0.1° (Shift 1°), Alt+↑↓ order in the figure, ←→ shift lanes, Alt+←→ spacing, Backspace removes the selected protein box · with a lane line selected: ←→ nudge, Delete removes the lane · double-click in a box adds a lane · marking the ladder: ↑↓ nudge the selected tick, Delete removes it · strips: arrow keys move, [ ] rotate, Delete removes · Ctrl+S save project · Esc cancel">快捷键：Ctrl+Z 撤销 · 空格+拖动或右键拖动 平移 · 滚轮 缩放 · 选中行后 ↑↓ 移动框、[ ] 转 0.1°（Shift 1°）、Alt+↑↓ 调整在成图里的上下顺序、←→ 平移泳道、Alt+←→ 调间距、退格删除选中的蛋白框 · 选中竖线后 ←→ 微调、Delete 删掉这一道 · 双击框内 加一道 · 标 Marker 时选中刻度后 ↑↓ 微调、Delete 删除 · 调整膜条时选中后方向键移动、[ ] 旋转、Delete 删除 · Ctrl+S 保存项目 · Esc 取消</p>
   <p class="muted small"><button class="link" id="btnTourAgain" data-en="Show the interface tour again">再看一遍界面引导</button> · <a href="https://github.com/poplarity/BlotFigure" target="_blank" rel="noopener" data-en="Source code and issues (GitHub)">源代码与问题反馈（GitHub）</a> · <span id="helpVersion"></span></p>

@@ -12,6 +12,8 @@
   const italicLabel=document.createElement('label');italicLabel.innerHTML='<span data-en="Italic lane names">泳道名统一斜体</span><input type="checkbox" id="laneItalic">';fontMenu.append(italicLabel);
   $('laneItalic').onchange=e=>{if(App.S){App.S.style.laneItalic=e.target.checked;App.commit();}};
   const fontButton=document.createElement('button');fontButton.id='figureFontButton';fontButton.className='btn sm ghost';fontButton.dataset.en='Font / sizes ▾';fontButton.textContent=L('字体与字号 ▾','Font / sizes ▾');toolbar.prepend(fontButton);
+  const unifyFigButton=document.createElement('button');unifyFigButton.id='btnUnifyHeightFig';unifyFigButton.type='button';unifyFigButton.className='btn sm ghost';unifyFigButton.dataset.en='Uniform height';unifyFigButton.textContent=L('统一框高','Uniform height');toolbar.append(unifyFigButton);
+  unifyFigButton.onclick=e=>{e.stopPropagation();G.UI?.openUnifyHeightPopover?.(unifyFigButton,App.layoutColumns().length>1?'column':'all');};
   function placeFonts(){const r=fontButton.getBoundingClientRect();fontMenu.style.left=Math.max(6,Math.min(r.left,innerWidth-fontMenu.offsetWidth-6))+'px';fontMenu.style.top=Math.max(6,Math.min(r.bottom+5,innerHeight-fontMenu.offsetHeight-6))+'px';}
   fontButton.onclick=async()=>{await G.UI.flushPending();fontMenu.classList.toggle('hidden');if(!fontMenu.classList.contains('hidden'))placeFonts();};
   document.addEventListener('mousedown',e=>{if(!fontMenu.contains(e.target)&&!fontButton.contains(e.target))fontMenu.classList.add('hidden');});
@@ -58,6 +60,6 @@
       if(redo&&state.redo.length){const next=state.redo.pop();state.undo.push(next);restore(state,next);}else if(!redo&&state.undo.length>1){state.redo.push(state.undo.pop());restore(state,state.undo.at(-1));}refresh();
     },true);
   }
-  function sync(){if(state&&api.current!==state.edit)state=null;const S=App.S;toolbar.querySelectorAll('input,select,button').forEach(e=>e.disabled=!S);if(!S)return;$('figureFont').value=FT.fontName(S.style.fontFamily);const a=FT.angle(S.style.labelAngle),auto=a==='auto';$('angleMode').value=auto?'auto':'manual';$('angleSlider').disabled=auto;$('angleNumber').disabled=auto;$('angleSlider').classList.toggle('hidden',auto);$('angleNumber').classList.toggle('hidden',auto);$('angleSlider').value=auto?45:a;$('angleNumber').value=auto?45:a;}
+  function sync(){if(state&&api.current!==state.edit)state=null;const S=App.S;toolbar.querySelectorAll('input,select,button').forEach(e=>e.disabled=!S);if(unifyFigButton)unifyFigButton.disabled=!S||!S.rows.some(r=>!r.hidden);if(!S)return;$('figureFont').value=FT.fontName(S.style.fontFamily);const a=FT.angle(S.style.labelAngle),auto=a==='auto';$('angleMode').value=auto?'auto':'manual';$('angleSlider').disabled=auto;$('angleNumber').disabled=auto;$('angleSlider').classList.toggle('hidden',auto);$('angleNumber').classList.toggle('hidden',auto);$('angleSlider').value=auto?45:a;$('angleNumber').value=auto?45:a;}
   App.on(()=>{sync();$('laneItalic').checked=!!App.S?.style.laneItalic;angleUnit.classList.toggle('hidden',!App.S||FT.angle(App.S.style.labelAngle)==='auto');});G.I18N?.apply(toolbar);G.I18N?.apply(fontMenu);G.I18N?.apply(controls);G.I18N?.onChange(()=>{sync();});G.Formatting={opened,closed,sync};sync();angleUnit.classList.add('hidden');
 })(window);

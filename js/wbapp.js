@@ -103,6 +103,98 @@
   App.boxBelow = (r, s) => s.below == null ? r.below : s.below;
   App.boxDimensions = (row, segment) => ({ width: Math.abs(segment.x1 - segment.x0), height: App.boxAbove(row, segment) + App.boxBelow(row, segment) });
   App.fitRowHeight = r => { r.above = Math.max(...r.segs.map(s => App.boxAbove(r, s))); r.below = Math.max(...r.segs.map(s => App.boxBelow(r, s))); };
+  App.unifyTargets = function (scope) {
+    if (!App.S) return [];
+    if (scope === 'selected') {
+      const sel = App.boxSelection();
+      if (sel.length) return sel;
+    }
+    if (scope === 'column') {
+      return App.rowsInColumn(App.activeColumn).filter(r => !r.hidden).flatMap(row => row.segs.map(sg => ({ row, sg })));
+    }
+    return App.S.rows.filter(r => !r.hidden).flatMap(row => row.segs.map(sg => ({ row, sg })));
+  };
+  App.unifyBoxHeights = function (opt) {
+    opt = opt || {};
+    if (!App.S) return { count: 0, refHeight: 0 };
+    const scope = opt.scope || (App.boxSelection().length >= 2 ? 'selected' : 'all');
+    const targets = App.unifyTargets(scope);
+    if (!targets.length) return { count: 0, refHeight: 0 };
+    const med = arr => {
+      const s = arr.slice().sort((a, b) => a - b);
+      if (!s.length) return 40;
+      return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+    };
+    const selList = App.boxSelection(), refEntry = selList[0] || targets[0];
+    const refMode = opt.refMode || (selList.length === 1 ? 'selected' : 'median');
+    let refH, refPitch, refBlot;
+    if (refMode === 'selected' && refEntry) {
+      refH = App.boxDimensions(refEntry.row, refEntry.sg).height;
+      refPitch = App.segPitch(refEntry.sg);
+      refBlot = refEntry.row.blot;
+    } else if (refMode === 'custom' && Number.isFinite(+opt.customPx) && +opt.customPx >= 6) {
+      refH = Math.max(6, Math.min(2400, +opt.customPx));
+      refPitch = refEntry ? App.segPitch(refEntry.sg) : med(targets.map(t => App.segPitch(t.sg)));
+      refBlot = refEntry ? refEntry.row.blot : targets[0].row.blot;
+    } else {
+      refH = med(targets.map(t => App.boxDimensions(t.row, t.sg).height));
+      refPitch = med(targets.map(t => App.segPitch(t.sg)));
+      refBlot = targets[0].row.blot;
+    }
+    refH = Math.max(6, refH);
+    const affectedRows = new Set();
+    targets.forEach(({ row, sg }) => {
+      const b = App.blot(row.blot), pc = App.piece(b, sg.piece);
+      if (!pc) return;
+      const pitch = App.segPitch(sg);
+      const sameScale = row.blot === refBlot && refPitch > 0 && Math.abs(pitch - refPitch) / refPitch < 0.12;
+      const targetH = Math.max(6, (!sameScale && refPitch > 0 && pitch > 0 && Math.abs(pitch - refPitch) / refPitch >= 0.04)
+        ? refH * (pitch / refPitch)
+        : refH);
+      const curAbove = App.boxAbove(row, sg), curBelow = App.boxBelow(row, sg);
+      const vMid = (Number.isFinite(sg.b0) && Number.isFinite(sg.b1) && sg.b1 > sg.b0)
+        ? sg.vc + (sg.b0 + sg.b1) / 2
+        : sg.vc + (curBelow - curAbove) / 2;
+      let vTop = vMid - targetH / 2, vBot = vMid + targetH / 2;
+      const rec = App.images.get(row.img) || (b && App.chemiOf(b)[0]) || (b && App.markerRec(b));
+      if (rec && rec.img) {
+        const F = App.segFrame(pc, sg), W = rec.img.w, H = rec.img.h;
+        const okV = v => [sg.x0, sg.x1].every(u => {
+          const [x, y] = WB.toImg(F, u, v);
+          return x >= 0 && x <= W - 1 && y >= 0 && y <= H - 1;
+        });
+        if (!okV(vTop)) {
+          let lo = vTop, hi = Math.min(vMid, sg.vc - 2);
+          if (okV(hi)) {
+            for (let it = 0; it < 18; it++) { const m = (lo + hi) / 2; if (okV(m)) hi = m; else lo = m; }
+            vTop = hi; vBot = vTop + targetH;
+          }
+        }
+        if (!okV(vBot)) {
+          let lo = Math.max(vMid, sg.vc + 2), hi = vBot;
+          if (okV(lo)) {
+            for (let it = 0; it < 18; it++) { const m = (lo + hi) / 2; if (okV(m)) lo = m; else hi = m; }
+            vBot = lo; vTop = Math.max(vTop, vBot - targetH);
+            if (!okV(vBot - targetH)) {
+              let tLo = vBot - targetH, tHi = Math.min(vMid, sg.vc - 2);
+              if (okV(tHi)) {
+                for (let it = 0; it < 18; it++) { const m = (tLo + tHi) / 2; if (okV(m)) tHi = m; else tLo = m; }
+                vTop = tHi;
+              }
+            } else vTop = vBot - targetH;
+          }
+        }
+      }
+      sg.above = Math.max(2, Math.round((sg.vc - vTop) * 10) / 10);
+      sg.below = Math.max(2, Math.round((vBot - sg.vc) * 10) / 10);
+      affectedRows.add(row);
+    });
+    affectedRows.forEach(row => {
+      App.fitRowHeight(row);
+      row.segs.forEach(s => App.findBand(row, s));
+    });
+    return { count: targets.length, rows: affectedRows.size, refHeight: Math.round(refH * 10) / 10 };
+  };
   App.prefLadder = G.PrefStorage.getItem('blotfig.ladder') || null;
 
   /* ---------- file fingerprints (as GelFigure): every picture's SHA-256, in the project, the processing log and
@@ -158,7 +250,7 @@
    *   dilution    { rowId: [fraction of the sample loaded, per lane] } for the dilution-series check
    * Nothing here changes a picture; it only says what a ratio means. */
   const defaultQuant = () => ({ version: 4, method: 'control', controlRow: null, referenceGroups: {}, targets: null, rois: {},
-    plotStyle: 'points', errorBars: 'sd', sampleUnit: 'unconfirmed', exposureCheck: false, totalImage: null, totalPolarity: 'auto', dilution: {} });
+    plotStyle: 'points', errorBars: 'sd', sampleUnit: 'unconfirmed', includeSaturatedInStats: false, exposureCheck: false, totalImage: null, totalPolarity: 'auto', dilution: {} });
   const newState = () => ({ step: 1, defaultLaneCount: null, blots: [], rows: [], lanes: [], range: [1, 1], hiCol: 0, levels: {}, align: {}, conditions: [], groups: [], arrows: [], brackets: [], layoutColumns: [{ id: 'main', title: '', titleSide: 'top' }], style: defaultStyle(), quant: defaultQuant() });
 
   /* ---------- events / undo ---------- */
@@ -744,6 +836,35 @@
   };
 
   /* ---------- analysis ---------- */
+  const cleanCount = n => (n == null || n === '' ? null : Math.max(1, Math.min(60, Math.round(+n) || 1)));
+  App.blotSplitActive = b => !!(b && (b.dividerMode === 'split' || (Number.isInteger(b.dividerLane) && b.dividerLane > 0) || (Number.isFinite(b.dividerFrac) && b.dividerFrac > 0.04 && b.dividerFrac < 0.96) || (b.leftLaneCount > 0 && b.rightLaneCount > 0)));
+  App.setBlotSplit = function (b, patch) {
+    if (!b || !patch) return;
+    if (patch.mode === 'continuous') {
+      b.dividerMode = 'continuous';
+      b.dividerLane = null; b.dividerFrac = null; b.leftLaneCount = null; b.rightLaneCount = null;
+      return;
+    }
+    if (patch.mode === 'split') b.dividerMode = 'split';
+    if (Object.hasOwn(patch, 'leftLaneCount')) b.leftLaneCount = cleanCount(patch.leftLaneCount);
+    if (Object.hasOwn(patch, 'rightLaneCount')) b.rightLaneCount = cleanCount(patch.rightLaneCount);
+    if (Object.hasOwn(patch, 'dividerLane')) {
+      const d = patch.dividerLane;
+      b.dividerLane = d == null || d === '' ? null : Math.max(1, Math.min(61, Math.round(+d) || 1));
+    }
+    if (Object.hasOwn(patch, 'dividerFrac')) {
+      const f = patch.dividerFrac;
+      b.dividerFrac = f == null || f === '' || !Number.isFinite(+f) ? null : Math.round(Math.max(0.06, Math.min(0.94, +f)) * 1000) / 1000;
+    }
+    if (patch.mode === 'split' && !Object.hasOwn(patch, 'dividerLane') && !b.dividerLane && !b.dividerFrac) {
+      const base = b.leftLaneCount || (App.S && App.S.defaultLaneCount) || 4;
+      b.dividerLane = base + 1;
+    }
+    if (b.dividerMode === 'split' && !b.dividerLane && b.leftLaneCount) b.dividerLane = b.leftLaneCount + 1;
+    if (b.dividerMode === 'split' && !b.dividerLane && !b.leftLaneCount && !b.rightLaneCount && b.dividerFrac == null) {
+      b.dividerFrac = 0.5;
+    }
+  };
   App.analyze = function (blot) {
     const ch = App.chemiOf(blot);
     if (blot.marker && (!blot.images.includes(blot.marker) || (App.images.get(blot.marker) || {}).kind !== 'marker')) blot.marker = null;
@@ -752,9 +873,14 @@
     if (!ch.length && !mk) { App.analysis[blot.id] = null; return null; }
     // the white-light photo as taken, with where it lies on the grid (strips and ladder are read from it unresampled)
     const al = mk && App.alignOf(mk.id), mPcs = al && al.pieces ? (blot.pieces || []).filter(p => al.pieces[p.id]).map(p => ({ cx: p.cx, cy: p.cy, angle: p.angle, w: p.w, h: p.h, T: al.pieces[p.id] })) : [];
+    const splitOn = App.blotSplitActive(blot);
+    const leftCount = splitOn ? ((blot.boxesReady && blot.leftLaneCountAtDetection !== undefined ? blot.leftLaneCountAtDetection : blot.leftLaneCount) || null) : null;
+    const rightCount = splitOn ? ((blot.boxesReady && blot.rightLaneCountAtDetection !== undefined ? blot.rightLaneCountAtDetection : blot.rightLaneCount) || null) : null;
     const A = WB.analyzeSession(ch.map(r => ({ id: r.id, img: r.img, exposure: r.exposure, cs: r.cs })), mk && { id: mk.id, img: (mk.raw || mk).img, T: al ? { a: al.a, tx: al.tx, ty: al.ty } : null, pieces: mPcs },
-      { noCalib: true, autoMarkerLanes: false, dividerLane:blot.dividerLane||null, laneCount: (blot.boxesReady ? blot.laneCountAtDetection : App.S.defaultLaneCount) || null, outlinesOnly: App.S.step < 3 && !App.S.rows.some(r => r.blot === blot.id), noChemiCheck: !!App.devNoChemi, strips: blot.userStrips || null });
+      { noCalib: true, autoMarkerLanes: false, dividerLane: splitOn ? (blot.dividerLane || null) : null, dividerFrac: splitOn ? (blot.dividerFrac ?? null) : null, leftLaneCount: leftCount, rightLaneCount: rightCount, laneCount: (blot.boxesReady ? blot.laneCountAtDetection : App.S.defaultLaneCount) || null, outlinesOnly: App.S.step < 3 && !App.S.rows.some(r => r.blot === blot.id), noChemiCheck: !!App.devNoChemi, strips: blot.userStrips || null });
     blot.laneCountAtDetection=(blot.boxesReady ? blot.laneCountAtDetection : App.S.defaultLaneCount)||null;
+    blot.leftLaneCountAtDetection = leftCount;
+    blot.rightLaneCountAtDetection = rightCount;
     A.chemiIds = ch.map(r => r.id);
     A.H = (ch[0] || mk).img.h;
     A._strips = JSON.stringify(blot.userStrips || null);
@@ -799,10 +925,10 @@
     const weak = r => { const best = r.expo[r.choice]; return r.weakCandidate || !best || best.snr < 6; };
     return A.rows.map(r => {
       const isWeak = weak(r);
-      const row = { id: uid('r'), blot: blot.id, name: '', img: A.chemiIds[r.choice], auto: true, hidden: false, weak: isWeak, partialBlock:!!r.partialBlock, segs: [], above: r.above, below: r.below };
+      const row = { id: uid('r'), blot: blot.id, name: '', img: A.chemiIds[r.choice], auto: true, hidden: false, weak: isWeak, partialBlock:!!r.partialBlock, dividerSide: r.dividerSide || null, segs: [], above: r.above, below: r.below };
       r.segs.forEach(s => {
         const pc = pcs[s.region], lat = latticeLanes(pc, -Infinity, Infinity);
-        const sg = { piece: pc.id, vc: s.vc, b0: s.b0, b1: s.b1, lanes: lat.lanes, c0: lat.c0, p: lat.p, x0: s.x0 ?? -pc.w / 2, x1: s.x1 ?? pc.w / 2 };
+        const sg = { piece: pc.id, vc: s.vc, b0: s.b0, b1: s.b1, lanes: lat.lanes, c0: lat.c0, p: lat.p, x0: s.x0 ?? -pc.w / 2, x1: s.x1 ?? pc.w / 2, dividerSide: s.dividerSide || r.dividerSide || null };
         // a piece without lanes of its own in the analysis: read them from the row's box
         if(s.signalLanes){sg.lanes=s.signalLanes.map(u=>({u,r:'s'}));sg.c0=1;sg.laneCount=s.laneCount;sg.p=s.signalPitch;sg.countOrigin=s.countOrigin||'image';sg.detectedLaneCount=s.detectedLaneCount??s.signalLanes.length;sg.expectedLaneCount=s.expectedLaneCount||null;}
         else if(!sg.lanes.length&&App.S.defaultLaneCount){sg.c0=1;sg.laneCount=App.S.defaultLaneCount;sg.countOrigin='reference';App.redetectBox(row,sg);}
@@ -819,8 +945,51 @@
    * fresh detection. Each box is carried onto the piece now found under it (the same place on the membrane); a
    * piece no longer found keeps the boxes on it. Lane roles remain the user's explicit choices.
    * A membrane without rows yet gets the rows detected (opt.fresh: always; the user asked to detect again). */
+  function isBlankLayoutColumn(colId) {
+    if (!colId || colId === 'main') return false;
+    if (App.rowsInColumn(colId).length) return false;
+    const c = App.columnData(colId);
+    if (c.title && c.title.trim()) return false;
+    if ((c.lanes || []).some(l => l && ((l.name && l.name.trim()) || l.hidden))) return false;
+    if ((c.conditions || []).some(cond => (cond.name && cond.name.trim()) || (cond.values || []).some(v => v && v.trim()))) return false;
+    if ((c.groups || []).length) return false;
+    return true;
+  }
+  App.autoAssignSplitColumns = function (blot, freshRows) {
+    if (!blot || !Array.isArray(freshRows)) return false;
+    const hasLeft = freshRows.some(r => r.dividerSide === 'left');
+    const hasRight = freshRows.some(r => r.dividerSide === 'right');
+    if (!hasLeft || !hasRight) {
+      if (blot.splitRightColumn && isBlankLayoutColumn(blot.splitRightColumn)) {
+        App.removeColumn(blot.splitRightColumn);
+        delete blot.splitRightColumn;
+      }
+      return false;
+    }
+    const prevActive = App.activeColumn || 'main';
+    const cols = App.layoutColumns();
+    let rightColId = blot.splitRightColumn && cols.some(c => c.id === blot.splitRightColumn && c.id !== 'main')
+      ? blot.splitRightColumn : null;
+    if (!rightColId) {
+      const reusable = cols.find(c => c.id !== 'main' && App.rowsInColumn(c.id).every(r => r.blot === blot.id));
+      rightColId = reusable ? reusable.id : App.addColumn().id;
+    }
+    blot.splitRightColumn = rightColId;
+    freshRows.forEach(r => {
+      r.column = r.dividerSide === 'right' ? rightColId : 'main';
+    });
+    App.S.style.alignColumnRows = true;
+    App.activeColumn = App.layoutColumns().some(c => c.id === prevActive) ? prevActive : 'main';
+    App.fitLanes(true, 'main');
+    App.fitLanes(true, rightColId);
+    return true;
+  };
   App.reanalyze = function (blot, opt) {
-    if(opt?.fresh)blot.laneCountAtDetection=App.S.defaultLaneCount||null;
+    if (opt?.fresh) {
+      blot.laneCountAtDetection = App.S.defaultLaneCount || null;
+      blot.leftLaneCountAtDetection = blot.leftLaneCount || null;
+      blot.rightLaneCountAtDetection = blot.rightLaneCount || null;
+    }
     const rows = App.S.rows.filter(r => r.blot === blot.id);
     const oldPcs = (blot.pieces || []).map(p => JSON.parse(JSON.stringify(p)));
     App.analyze(blot);
@@ -831,6 +1000,7 @@
       const fresh = App.rowsFromAnalysis(blot), at = App.S.rows.findIndex(r => r.blot === blot.id);
       App.S.rows = App.S.rows.filter(r => r.blot !== blot.id);
       App.S.rows.splice(at < 0 ? App.S.rows.length : at, 0, ...fresh);
+      App.autoAssignSplitColumns(blot, fresh);
     } else carryRows(blot, oldPcs, rows);
     App.fitLanes(false);
   };
@@ -1722,7 +1892,9 @@
       if (App.analysis[b.id] && App.analysis[b.id].outlinesOnly) App.analyze(b);
       if (!b.boxesReady && !App.S.rows.some(r => r.blot === b.id) && App.analysis[b.id]) App.S.rows.push(...App.rowsFromAnalysis(b));
       b.boxesReady = true;
-      App.S.rows.filter(r => r.blot === b.id && !old.has(r.id)).forEach(r => r.segs.forEach(sg => App.prepareDetectedBox(r, sg)));
+      const fresh = App.S.rows.filter(r => r.blot === b.id && !old.has(r.id));
+      fresh.forEach(r => r.segs.forEach(sg => App.prepareDetectedBox(r, sg)));
+      if (fresh.length) App.autoAssignSplitColumns(b, fresh);
     });
   };
   // Explicit repeatable detection. Ordinary navigation still preserves edited boxes.
@@ -1736,9 +1908,11 @@
       for(const b of App.S.blots.filter(b=>targets.has(b.id))){
         if(outlines && Object.hasOwn(outlines,b.id))App.setPieces(b,outlines[b.id]);
         App.reanalyze(b,{fresh:true});
-        App.S.rows.filter(r=>r.blot===b.id).forEach(r=>r.segs.forEach(s=>App.prepareDetectedBox(r,s)));
+        const fresh=App.S.rows.filter(r=>r.blot===b.id);
+        fresh.forEach(r=>r.segs.forEach(s=>App.prepareDetectedBox(r,s)));
+        App.autoAssignSplitColumns(b,fresh);
       }
-      columns.forEach(id=>App.fitLanes(true,id));
+      columns.forEach(id=>{if(App.layoutColumns().some(c=>c.id===id))App.fitLanes(true,id);});
       if(App.selRow&&!App.row(App.selRow)){App.selRow=null;App.selSeg=null;App.selLane=null;}
       return App.S.rows.filter(r=>targets.has(r.blot)).length;
     }catch(e){App.S=JSON.parse(before);App.analysis=analyses;App.images.forEach((r,id)=>{r.factor=factors.get(id);});App.syncAlign();throw e;}
@@ -1843,6 +2017,7 @@
       targets: Array.isArray(q.targets) ? q.targets : null,
       plotStyle: q.plotStyle === 'bars' ? 'bars' : 'points', errorBars: q.errorBars === 'none' ? 'none' : 'sd',
       sampleUnit: ['independent', 'technical'].includes(q.sampleUnit) ? q.sampleUnit : 'unconfirmed',
+      includeSaturatedInStats: q.includeSaturatedInStats === true,
       exposureCheck: q.exposureCheck === true,
       totalImage: q.totalImage || null,
       totalPolarity: ['auto', 'dark', 'bright'].includes(q.totalPolarity) ? q.totalPolarity : 'auto',
@@ -2006,21 +2181,51 @@
         if (tot > 0) x.denom = x.d.map(() => tot); else warn.push({ code: 'sum-zero', row: x.row });
       }
       if (x.denom) x.norm = x.d.map((v, i) => (v && v.quantifiable && x.denom[i] > 0 ? v.volume / x.denom[i] : null));
+      const sumHasSat = qs.method === 'sum' && x.d.some(v => v && v.quantifiable && (v.saturated || v.bgSaturated));
+      x.warningFlags = x.d.map((v, i) => {
+        const flags = [];
+        if (v && v.quantifiable) {
+          if (v.saturated) flags.push('target_saturated');
+          if (v.bgSaturated) flags.push('background_saturated');
+          if (qs.method === 'control' && !x.isControl && controlValues[i].value && controlValues[i].value.quantifiable && (controlValues[i].value.saturated || controlValues[i].value.bgSaturated)) {
+            flags.push('control_saturated');
+          }
+          if (qs.method === 'total' && x.total && x.total[i] && x.total[i].quantifiable && (x.total[i].saturated || x.total[i].bgSaturated)) {
+            flags.push('total_saturated');
+          }
+          if (sumHasSat && !flags.includes('target_saturated') && !flags.includes('background_saturated')) {
+            flags.push('sum_saturated');
+          }
+          if (!flags.length && (v.weak || v.snr < 3 || v.volume <= 0)) flags.push('weak_signal');
+        }
+        return flags;
+      });
+      x.rawSaturated = x.d.map(v => !!(v && v.quantifiable && (v.saturated || v.bgSaturated)));
+      x.rawWeak = x.d.map((v, i) => !!(v && v.quantifiable && !x.rawSaturated[i] && (v.weak || v.snr < 3 || v.volume <= 0)));
+      x.laneSaturated = x.warningFlags.map(flags => flags.some(f => f.endsWith('_saturated')));
+      x.laneWeak = x.warningFlags.map(flags => flags.includes('weak_signal'));
       x.relative = x.norm;
       x.reference = null;
       if (referenceKey && x.norm) {
-        const values = referenceGroup && !overlapping ? x.norm.filter((value, index) => value != null
-          && fl[index] >= Math.min(referenceGroup.from, referenceGroup.to) && fl[index] <= Math.max(referenceGroup.from, referenceGroup.to)) : [];
+        const allRef = referenceGroup && !overlapping ? x.norm.map((value, index) => ({ value, index, sat: x.laneSaturated[index] })).filter(item => item.value != null
+          && fl[item.index] >= Math.min(referenceGroup.from, referenceGroup.to) && fl[item.index] <= Math.max(referenceGroup.from, referenceGroup.to)) : [];
+        const eligibleRef = qs.includeSaturatedInStats ? allRef : allRef.filter(item => !item.sat);
+        const saturatedExcluded = allRef.length - eligibleRef.length;
+        const saturatedIncluded = qs.includeSaturatedInStats ? allRef.filter(item => item.sat).length : 0;
+        const values = eligibleRef.map(item => item.value);
         const mean = values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
-        x.reference = { key: referenceKey, group: referenceGroup ? referenceGroup.text : null, n: values.length, mean };
+        x.reference = { key: referenceKey, group: referenceGroup ? referenceGroup.text : null, n: values.length, mean, saturatedExcluded, saturatedIncluded };
         x.relative = mean > 0 ? x.norm.map(value => value == null ? null : value / mean) : null;
-        if (!x.relative) warn.push({ code: 'reference-invalid', row: x.row });
+        if (!x.relative) warn.push({ code: saturatedExcluded > 0 && !values.length ? 'reference-saturated' : 'reference-invalid', row: x.row });
       }
       x.exclusions = x.d.map((value, index) => !value ? 'no source band' : !value.quantifiable ? (value.reason || (value.saturated ? 'saturated' : 'not quantifiable'))
         : qs.method === 'control' && !x.isControl && ctrl && !x.denom[index] ? !controlValues[index].value ? 'missing control lane'
-          : controlValues[index].value.saturated ? 'control saturated' : !controlValues[index].value.quantifiable ? 'control not quantifiable' : 'control non-positive'
+          : !controlValues[index].value.quantifiable ? (controlValues[index].value.saturated ? 'control saturated' : 'control not quantifiable') : 'control non-positive'
         : qs.method !== 'none' && !x.isControl && (!x.denom || !(x.denom[index] > 0)) ? 'missing or invalid loading control'
-        : referenceKey && !x.isControl && x.relative == null ? 'invalid reference group' : null);
+        : referenceKey && !x.isControl && x.relative == null ? (x.reference && x.reference.saturatedExcluded > 0 && !x.reference.n ? 'reference group saturated' : 'invalid reference group') : null);
+      const dispVals = (x.isControl || qs.method === 'none') ? x.d.map(v => v && v.quantifiable ? v.volume : null) : x.relative;
+      const dispSat = (x.isControl || qs.method === 'none') ? x.rawSaturated : x.laneSaturated;
+      x.includedInStats = dispVals ? dispVals.map((val, i) => val != null && (qs.includeSaturatedInStats || !dispSat[i])) : x.d.map(() => false);
     });
     // a normalization point much weaker than what it normalizes raises the CV (Degasperi 2014) — say so
     if (qs.method === 'control') rows.forEach(x => {
@@ -2032,20 +2237,24 @@
     // 8-bit sources are comparable only within one membrane; the export says it per lane as well
     const seen8 = new Set();
     rows.forEach(x => { if (x.rec && x.rec.bits != null && x.rec.bits <= 8 && !seen8.has(x.blot)) { seen8.add(x.blot); warn.push({ code: 'eight-bit', blot: x.blot }); } });
-    const summarize = values => groups.map(g => {
-        const from = Math.min(g.from, g.to), to = Math.max(g.from, g.to), vals = [];
+    const summarize = (values, satFlags) => groups.map(g => {
+        const from = Math.min(g.from, g.to), to = Math.max(g.from, g.to), all = [];
         for (let j = from; j <= to; j++) {
           const k = fl.indexOf(j);
           const v = k >= 0 && values ? values[k] : null;
-          if (v != null) vals.push(v);
+          if (v != null) all.push({ v, sat: !!(satFlags && satFlags[k]) });
         }
+        const used = qs.includeSaturatedInStats ? all : all.filter(item => !item.sat);
+        const saturatedExcluded = all.length - used.length;
+        const saturatedIncluded = qs.includeSaturatedInStats ? all.filter(item => item.sat).length : 0;
+        const vals = used.map(item => item.v);
         const n = vals.length, mean = n ? vals.reduce((a, b) => a + b, 0) / n : null;
         const sd = n > 1 ? Math.sqrt(vals.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1)) : null;
-        return { text: g.text || '', from, to, values: vals, n, mean, sd, cv: mean && sd != null ? sd / mean : null };
+        return { text: g.text || '', from, to, values: vals, totalMeasured: all.length, saturatedExcluded, saturatedIncluded, n, mean, sd, cv: mean && sd != null ? sd / mean : null };
       });
     rows.forEach(x => {
-      x.conditions = summarize(x.relative);
-      x.volumeConditions = summarize(x.d.map(value => value && value.quantifiable ? value.volume : null));
+      x.conditions = summarize(x.relative, x.laneSaturated);
+      x.volumeConditions = summarize(x.d.map(value => value && value.quantifiable ? value.volume : null), x.rawSaturated);
     });
     return { id: columnId, column: App.layoutColumns().find(c => c.id === columnId) || null, lanes: fl, settings: qs, rows, warnings: warn, overlapping };
   };
@@ -2073,9 +2282,9 @@
       const rec = App.images.get(e.id);
       if (!rec || !rec.cs) return;
       WB.quantify(rec.img, rec.cs, specs).forEach((v, i) => {
-        if (v && v.quantifiable) {
+        if (v && v.quantifiable && !v.saturated && !v.bgSaturated) {
           series[i].push({ x: times[k], y: v.volume, image: e.id, label: labels[k], lane: C.vis[i] }); used[k]++;
-        } else if (v && v.saturated) clipped[k]++;
+        } else if (v && (v.saturated || v.bgSaturated)) clipped[k]++;
       });
     });
     const fits = series.map(pts => WB.linearFit(pts));
@@ -2096,7 +2305,7 @@
     const specs = (C.src[idx] || []).map(s => App.quantLaneSpec(row, s, rec));
     const d = rec && rec.cs ? WB.quantify(rec.img, rec.cs, specs) : [];
     const pts = [];
-    (fractions || []).forEach((f, i) => { const v = d[i]; if (f > 0 && v && v.quantifiable) pts.push({ x: f, y: v.volume, lane: C.vis[i], image: row.img }); });
+    (fractions || []).forEach((f, i) => { const v = d[i]; if (f > 0 && v && v.quantifiable && !v.saturated && !v.bgSaturated) pts.push({ x: f, y: v.volume, lane: C.vis[i], image: row.img }); });
     const fit = WB.linearFit(pts);
     return { mode: 'dilution', fractions: (fractions || []).slice(), fit, series: pts,
       verdict: WB.linearVerdict(fit), x: pts.map(p => p.x), y: pts.map(p => p.y) };
@@ -2207,8 +2416,8 @@
       const ex = App.rowExpo(r), e = ex.find(x => x.id === r.img);
       if (!e || !(e.satFrac > 0.002)) return;
       const best = App.bestExpo(r), be = ex.find(x => x.id === best);
-      add('warn', L(`「${label(r)}」所选曝光中 ${(e.satFrac * 100).toFixed(1)}% 的条带像素过曝（相机饱和），这一行不能定量。`,
-        `"${label(r)}": ${(e.satFrac * 100).toFixed(1)}% of the band pixels are saturated in the chosen exposure (camera saturation); this row cannot be quantified.`),
+      add('warn', L(`「${label(r)}」所选曝光中 ${(e.satFrac * 100).toFixed(1)}% 的条带像素过曝（相机饱和），定量数值会偏小（仅供参考），建议改用未过曝的短曝光。`,
+        `"${label(r)}": ${(e.satFrac * 100).toFixed(1)}% of the band pixels are saturated in the chosen exposure (camera saturation); quantitative values are clipped lower bounds — use a shorter exposure if available.`),
         best !== r.img && be && be.satFrac < e.satFrac ? { label: L('改用推荐曝光', 'Use the recommended exposure'), run: () => { r.img = best; r.auto = true; } } : null);
     });
     // the smallest text actually printed (per-kind sizes count)
@@ -2294,7 +2503,7 @@
         integrationWidth: 'default: a fixed-width/fixed-height source-pixel template per protein, with original or explicitly adjusted lane centres; advanced adaptive mode: 35% peak-profile width',
         background: 'fixed mode: median of two explicit local background strips with shared direction, gap and width per protein; MAD as noise; no silent fallback. Adaptive mode retains the historical flank/fallback algorithm',
         clampedAtZero: false,
-        saturatedPixels: 'fixed mode: any saturated source pixel within the ROI excludes that measurement. Adaptive mode: clipped samples are omitted; above 2% the measurement is excluded',
+        saturatedPixels: 'saturated and low-SNR bands are reported at their recorded pixel ceiling values with warning flags; by default saturated lanes are excluded from group means/SD and reference-group means unless includeSaturatedInStats is enabled; linearity regressions strictly exclude saturated points',
         eightBitSource: 'marked display-8bit: volumes are comparable only within one membrane',
         ratios: { method: App.quantSettings().method, controlMatching: 'one explicitly selected current-figure control row, paired by figure-lane number across source image groups; sample correspondence confirmed by the user',
           relative: 'target/control ratios unless a reference group is explicitly selected; then divide each ratio by the positive reference-group mean for that target and layout column',

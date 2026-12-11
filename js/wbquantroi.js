@@ -34,7 +34,7 @@
       + `<button type="button" id="qRoiFit" class="btn sm">${translate('整排', 'Fit row')}</button><button type="button" id="qRoiFocus" class="btn sm">${translate('放大', 'Zoom to lane')}</button></div>`
       + `<div class="qroi-canvas-wrap"><canvas id="qRoiCanvas" tabindex="0" aria-label="${translate('定量源图：拖动框移动，拖动控制点统一缩放；方向键微移，Shift 加方向键移动整排', 'Source image: drag a box to move, drag handles to resize all ROIs; arrows nudge, Shift plus arrows moves all lanes')}"></canvas></div>`
       + `<div class="qroi-navigation"><button class="btn sm" type="button" id="qRoiPrev" aria-label="${translate('上一道', 'Previous lane')}">‹</button><label for="qRoiLane">${translate('泳道', 'Lane')}</label><select id="qRoiLane">${geometry.vis.map((lane, index) => `<option value="${index}">${lane}</option>`).join('')}</select><button class="btn sm" type="button" id="qRoiNext" aria-label="${translate('下一道', 'Next lane')}">›</button><span class="hint">${translate('拖框移动 · 拖控制点统一缩放', 'Drag boxes to move · handles resize all')}</span></div>`
-      + `<p class="hint qroi-legend">${translate('蓝：积分框 · 橙虚线：背景 · 灰：成图源区域。请核对完整条带和干净背景；红框表示该道无法计算。', 'Blue: signal · orange dashed: background · grey: figure crop. Review full bands and clean background; red means excluded.')}</p></div>`
+      + `<p class="hint qroi-legend">${translate('蓝：积分框 · 琥珀框：含过曝像素（照常出数并提醒）· 橙虚线：背景 · 灰：成图源区域 · 红框：越界或重叠无法计算。', 'Blue: signal · amber: saturated pixels (measured with warning) · orange dashed: background · grey: figure crop · red: out-of-bounds or overlapping.')}</p></div>`
       + `<aside class="qroi-side"><details class="adv" id="qRoiAdvanced"${draft.mode === 'adaptive' ? ' open' : ''}><summary>${translate('背景与高级设置', 'Background & advanced')}</summary><div class="qroi-fields">`
       + `<label>${translate('局部背景', 'Local background')}<select id="qRoiBackgroundDirection"><option value="sides">${translate('左右两侧', 'Left and right')}</option><option value="above-below">${translate('上方和下方', 'Above and below')}</option></select></label>`
       + field('qRoiGap', translate('背景间隔 / px', 'Background gap / px'), draft.gap, 0, 2048)
@@ -224,7 +224,7 @@
       const measurement = measurements[index]; if (!spec || !measurement?.bounds) return;
       (measurement.backgroundBounds || []).forEach(bounds => polygon(vertices(spec, bounds), '#b7640c', true, false));
       const points = vertices(spec, measurement.bounds);
-      polygon(points, measurement.reason ? '#c62f36' : '#2366cb', false, index === state.selected);
+      polygon(points, measurement.reason ? '#c62f36' : (measurement.saturated || measurement.bgSaturated) ? '#d97706' : '#2366cb', false, index === state.selected);
       context.setLineDash([]); context.font = 'bold 12px system-ui'; context.fillStyle = '#fff';
       const horizontal = (points[0][0] - view.left) * view.scale, vertical = (points[0][1] - view.top) * view.scale - 4;
       context.fillRect(horizontal - 2, vertical - 13, 25, 17); context.fillStyle = '#152332'; context.fillText(String(state.geometry.vis[index]), horizontal, vertical);
@@ -247,7 +247,15 @@
       : translate('固定尺寸，逐道扣除同规则局部背景。初始位置和尺寸仅是建议，请核对完整条带、背景与泳道对应后应用。', 'Fixed dimensions with the same local-background rule per lane. Initial centres and dimensions are suggestions: inspect full bands, background and sample correspondence before applying.');
     ['qRoiWidth', 'qRoiHeight', 'qRoiPitch', 'qRoiAngle', 'qRoiGap', 'qRoiBackgroundWidth', 'qRoiBackgroundDirection'].forEach(identifier => get(identifier).disabled = draft.mode === 'adaptive');
     get('qRoiValues').innerHTML = `<table class="qtable"><thead><tr><th>${translate('泳道', 'Lane')}</th><th>${translate('扣背景信号', 'Background-subtracted signal')}</th><th>${translate('面积 / px²', 'Area / px²')}</th><th>${translate('局部背景', 'Local background')}</th><th>${translate('状态', 'Status')}</th></tr></thead><tbody>`
-      + measurements.map((measurement, index) => `<tr data-lane-index="${index}" tabindex="0" aria-label="${translate('选择泳道 ', 'Select lane ')}${state.geometry.vis[index]}"${index === state.selected ? ' class="sel"' : ''}><td>${state.geometry.vis[index]}</td><td data-volume="${measurement?.volume ?? ''}">${measurement?.quantifiable ? Number(measurement.volume.toPrecision(5)) : '—'}</td><td>${measurement?.areaPx ?? '—'}</td><td>${measurement?.background == null ? '—' : Number(measurement.background.toPrecision(4))}</td><td>${escape(measurement?.reason ? reason(measurement.reason) : measurement ? translate('可计算 · 请核对条带', 'Measured · review band') : translate('无来源', 'No source'))}</td></tr>`).join('') + '</tbody></table>';
+      + measurements.map((measurement, index) => {
+        const status = measurement?.reason ? reason(measurement.reason)
+          : measurement?.saturated ? translate(`信号过曝（${((measurement.excludedFrac || 0) * 100).toFixed(1)}% 饱和，数值为下限）`, `Signal saturated (${((measurement.excludedFrac || 0) * 100).toFixed(1)}% clipped; lower bound)`)
+          : measurement?.bgSaturated ? translate('背景区含过曝像素（照常出数）', 'Background has saturated pixels (measured)')
+          : measurement?.weak ? translate('信号极弱 · 请核对框位', 'Very weak signal · review ROI')
+          : measurement ? translate('可计算 · 请核对条带', 'Measured · review band')
+          : translate('无来源', 'No source');
+        return `<tr data-lane-index="${index}" tabindex="0" aria-label="${translate('选择泳道 ', 'Select lane ')}${state.geometry.vis[index]}"${index === state.selected ? ' class="sel"' : ''}><td>${state.geometry.vis[index]}</td><td data-volume="${measurement?.volume ?? ''}">${measurement?.quantifiable ? Number(measurement.volume.toPrecision(5)) : '—'}</td><td>${measurement?.areaPx ?? '—'}</td><td>${measurement?.background == null ? '—' : Number(measurement.background.toPrecision(4))}</td><td>${escape(status)}</td></tr>`;
+      }).join('') + '</tbody></table>';
     state.validate();
   }
   function reason(value) {

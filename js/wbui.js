@@ -593,6 +593,7 @@
       App.setQuant({ targets }); qRender();
     });
     $('qSampleUnit').value = s.sampleUnit;
+    if ($('qIncludeSat')) $('qIncludeSat').checked = s.includeSaturatedInStats;
     $('qPlotStyle').value = s.plotStyle;
     const grouped = s.sampleUnit === 'independent' && cur && (App.columnData(cur.b.id).groups || []).length > 0 && !cur.b.overlapping;
     $('qPlotHint').textContent = grouped
@@ -621,6 +622,24 @@
       + ` · R² ${out.fit.r2.toFixed(3)} · ${L('残差', 'residual')} ${(out.fit.maxDev * 100).toFixed(0)}% · n=${out.fit.n}`;
   }
 
+  function qLaneWarnTip(x, i, raw, includeSat) {
+    const v = x.d[i], flags = raw
+      ? [v && v.saturated ? 'target_saturated' : null, v && v.bgSaturated ? 'background_saturated' : null, x.rawWeak && x.rawWeak[i] ? 'weak_signal' : null].filter(Boolean)
+      : (x.warningFlags && x.warningFlags[i]) || [];
+    if (!flags.length) return '';
+    const parts = [];
+    if (flags.includes('target_saturated')) parts.push(L(`目标条带过曝（饱和像素 ${(((v && v.excludedFrac) || 0) * 100).toFixed(1)}%），数值为截断下限`, `Target band saturated (${(((v && v.excludedFrac) || 0) * 100).toFixed(1)}% clipped pixels); value is a lower bound`));
+    if (flags.includes('background_saturated')) parts.push(L('局部背景区含过曝像素，扣背景可能偏低', 'Local background contains saturated pixels; subtraction may underestimate'));
+    if (flags.includes('control_saturated')) parts.push(L('对应内参泳道过曝（分母偏小），比值可能偏高', 'Corresponding loading-control lane saturated (clipped denominator); ratio may be overestimated'));
+    if (flags.includes('total_saturated')) parts.push(L('对应总蛋白泳道过曝，比值可能偏高', 'Corresponding total-protein lane saturated; ratio may be overestimated'));
+    if (flags.includes('sum_saturated')) parts.push(L('本行总和含过曝泳道，归一化比例仅供参考', 'Row sum includes saturated lanes; normalised share is approximate'));
+    if (flags.some(f => f.endsWith('_saturated'))) {
+      parts.push(includeSat ? L('当前设置已计入分组均值 / SD', 'Included in group mean / SD by current setting') : L('默认不计入分组均值 / SD', 'Excluded from group mean / SD by default'));
+    }
+    if (flags.includes('weak_signal')) parts.push(L(`信号极弱（SNR ${((v && v.snr) || 0).toFixed(1)}${v && v.volume <= 0 ? '，扣背景 ≤ 0' : ''}），请核对定量框位`, `Very weak signal (SNR ${((v && v.snr) || 0).toFixed(1)}${v && v.volume <= 0 ? ', <= 0 after background' : ''}); review ROI placement`));
+    return parts.join(L('；', '; '));
+  }
+
   function qTable(blocks, flat, fitById) {
     const view = qState.view, multi = App.layoutColumns().length > 1;
     $('qTableWrap').innerHTML = blocks.map(b => {
@@ -631,17 +650,22 @@
         const f = fitById.get(x.row.id), rel = qRel(x);
         // a row with no denominator still gets its cells, so switching to "normalised" cannot break the table
         const raw = view === 'volume' || x.isControl;
-        const vals = raw ? x.d.map(v => (v ? v.volume : null)) : (rel || x.d.map(() => null));
+        const vals = raw ? x.d.map(v => (v && v.quantifiable ? v.volume : null)) : (rel || x.d.map(() => null));
         const mx = Math.max(1e-9, ...vals.map(v => (v == null ? 0 : Math.abs(v))));
         const cells = x.d.map((v, i) => {
           const lane = b.lanes[i];
           if (raw && v && !v.quantifiable) {
-            return `<td class="sat" data-lane="${lane}" title="${esc(qExclusion(v.reason || (v.saturated ? 'saturated' : 'not quantifiable')))}">${v.saturated ? 'SAT' : 'n/q'}</td>`;
+            return `<td class="na" data-lane="${lane}" title="${esc(qExclusion(v.reason || 'not quantifiable'))}">n/q</td>`;
           }
           const val = vals[i];
           if (val == null) return `<td class="na" data-lane="${lane}" title="${esc(qExclusion(x.exclusions[i]))}">—</td>`;
+          const isSat = raw ? !!(x.rawSaturated && x.rawSaturated[i]) : !!(x.laneSaturated && x.laneSaturated[i]);
+          const isWeak = !isSat && (raw ? !!(x.rawWeak && x.rawWeak[i]) : !!(x.laneWeak && x.laneWeak[i]));
+          const tip = isSat || isWeak ? qLaneWarnTip(x, i, raw, b.settings.includeSaturatedInStats) : '';
+          const badge = isSat ? `<i class="qbadge sat" aria-label="${esc(L('过曝提醒', 'Saturated warning'))}">⚠</i>`
+            : isWeak ? `<i class="qbadge weak">${esc(L('弱', 'low'))}</i>` : '';
           const w = Math.max(2, Math.round(Math.abs(val) / mx * 100));
-          return `<td class="qnc${qState.row === x.row.id && qState.lane === lane ? ' qpoint-sel' : ''}" data-lane="${lane}"><span class="qcell"><span>${qFmt(val)}</span>`
+          return `<td class="qnc${isSat ? ' qsat' : isWeak ? ' qweak' : ''}${qState.row === x.row.id && qState.lane === lane ? ' qpoint-sel' : ''}" data-lane="${lane}"${tip ? ` title="${esc(tip)}"` : ''}><span class="qcell"><span>${qFmt(val)}</span>${badge}`
             + `<span class="qbar"><i style="width:${w}%"></i></span></span></td>`;
         }).join('');
         return `<tr data-row="${esc(x.row.id)}" class="${qState.row === x.row.id ? 'sel' : ''}">`
@@ -659,7 +683,15 @@
       + (multi ? `<caption>${esc(block.column.title || block.id)}</caption>` : '')
       + `<thead><tr><th class="qrowh">${L('蛋白', 'Protein')}</th>${block.lanes.map(lane => `<th>${lane}</th>`).join('')}</tr></thead><tbody>`
       + block.rows.map(entry => `<tr><td class="qrowh">${esc(qNm(entry.row))}</td>`
-        + entry.d.map(value => `<td>${!value ? '—' : !value.quantifiable ? value.saturated ? 'SAT' : 'n/q' : qFmt(value.volume)}</td>`).join('') + '</tr>').join('')
+        + entry.d.map((value, idx) => {
+          if (!value) return '<td>—</td>';
+          if (!value.quantifiable) return `<td class="na" title="${esc(qExclusion(value.reason || 'not quantifiable'))}">n/q</td>`;
+          const isSat = !!(entry.rawSaturated && entry.rawSaturated[idx]);
+          const isWeak = !isSat && !!(entry.rawWeak && entry.rawWeak[idx]);
+          const tip = isSat || isWeak ? qLaneWarnTip(entry, idx, true, block.settings.includeSaturatedInStats) : '';
+          const badge = isSat ? ' <i class="qbadge sat">⚠</i>' : isWeak ? ` <i class="qbadge weak">${esc(L('弱', 'low'))}</i>` : '';
+          return `<td class="${isSat ? 'qsat' : isWeak ? 'qweak' : ''}"${tip ? ` title="${esc(tip)}"` : ''}>${qFmt(value.volume)}${badge}</td>`;
+        }).join('') + '</tr>').join('')
       + '</tbody></table>').join('');
     // a warning that applies to every row belongs above the table; the rest sits on its own row
     const gl = [];
@@ -690,14 +722,21 @@
     const bars = vals.map((v, i) => {
       const h = v == null ? 0 : Math.abs(vertical(v) - zero);
       const xx = pL + i * step + (step - bw) / 2;
+      const isSat = showNorm ? !!(x.laneSaturated && x.laneSaturated[i]) : !!(x.rawSaturated && x.rawSaturated[i]);
+      const barExtra = isSat ? ` stroke="#d97706" stroke-width="1.3" stroke-dasharray="3 2"` : '';
+      const barOp = isSat ? (qState.lane == null || qState.lane === b.lanes[i] ? .42 : .24) : (qState.lane == null || qState.lane === b.lanes[i] ? .9 : .45);
       return `<g data-lane="${b.lanes[i]}">`
-        + `<rect data-value="${v ?? ''}" x="${xx.toFixed(1)}" y="${(v == null ? zero : Math.min(vertical(v), zero)).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${tone(i)}" opacity="${qState.lane == null || qState.lane === b.lanes[i] ? .9 : .45}"/>`
-        + `<text x="${(xx + bw / 2).toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="9" fill="#9aa2ad">${i + 1}</text></g>`;
+        + `<rect data-value="${v ?? ''}"${isSat ? ' data-saturated="1"' : ''} x="${xx.toFixed(1)}" y="${(v == null ? zero : Math.min(vertical(v), zero)).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${tone(i)}" opacity="${barOp}"${barExtra}/>`
+        + `<text x="${(xx + bw / 2).toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="9" fill="${isSat ? '#b45309' : '#9aa2ad'}">${i + 1}${isSat ? '!' : ''}</text></g>`;
     }).join('');
-    const conds = b.settings.sampleUnit === 'independent' && !b.overlapping ? ((showNorm ? x.conditions : x.volumeConditions) || []).filter(c => c.n) : [];
+    const conds = b.settings.sampleUnit === 'independent' && !b.overlapping ? ((showNorm ? x.conditions : x.volumeConditions) || []).filter(c => c.n || c.saturatedExcluded) : [];
     const stats = conds.length ? `<table class="qstat"><thead><tr><th>${L('条件', 'Condition')}</th><th>n</th><th>${L('均值', 'Mean')}</th><th>SD</th><th>CV</th></tr></thead><tbody>`
-      + conds.map(c => `<tr><td>${esc(c.text || `${L('第', 'lanes ')}${c.from}–${c.to}`)}</td><td>${c.n}</td><td>${qFmt(c.mean)}</td>`
-        + `<td>${c.sd == null ? '—' : qFmt(c.sd)}</td><td>${c.cv == null ? '—' : (c.cv * 100).toFixed(1) + '%'}</td></tr>`).join('')
+      + conds.map(c => {
+        const nExtra = c.saturatedExcluded ? ` <small class="qstat-note">${esc(L(`（另有 ${c.saturatedExcluded} 道过曝未计入）`, ` (${c.saturatedExcluded} sat. excluded)`))}</small>`
+          : c.saturatedIncluded ? ` <small class="qstat-note sat-in">${esc(L(`（含 ${c.saturatedIncluded} 道过曝）`, ` (incl. ${c.saturatedIncluded} sat.)`))}</small>` : '';
+        return `<tr><td>${esc(c.text || `${L('第', 'lanes ')}${c.from}–${c.to}`)}</td><td>${c.n}${nExtra}</td><td>${c.mean == null ? '—' : qFmt(c.mean)}</td>`
+          + `<td>${c.sd == null ? '—' : qFmt(c.sd)}</td><td>${c.cv == null ? '—' : (c.cv * 100).toFixed(1) + '%'}</td></tr>`;
+      }).join('')
       + `</tbody></table>` : '';
     const lin = f ? f.checks.map(check => {
       const fit = qFit(check), why = qWhy(check);
@@ -706,12 +745,21 @@
         + (why ? ` · ${esc(why)}` : '') + '</p>';
     }).join('') : '';
     const mine = b.warnings.filter(w => w.row && w.row.id === x.row.id).map(w => qWarnText(w, qIsEn()));
+    const laneNotes = b.lanes.map((laneNum, idx) => {
+      const val = vals[idx];
+      if (val == null) return '';
+      const isSat = showNorm ? !!(x.laneSaturated && x.laneSaturated[idx]) : !!(x.rawSaturated && x.rawSaturated[idx]);
+      const isWeak = !isSat && (showNorm ? !!(x.laneWeak && x.laneWeak[idx]) : !!(x.rawWeak && x.rawWeak[idx]));
+      if (!isSat && !isWeak) return '';
+      const tip = qLaneWarnTip(x, idx, !showNorm, b.settings.includeSaturatedInStats);
+      return `<p class="qd-line ${isSat ? 'qd-sat' : 'qd-weak'}">${isSat ? '⚠ ' : '· '}${L(`第 ${idx + 1} 道`, `Lane ${idx + 1}`)}${L('：', ': ')}${esc(tip)}</p>`;
+    }).join('');
     host.innerHTML = `<div class="qd-h"><b>${esc(qNm(x.row))}</b><span class="qd-sub">${esc(x.blot ? App.blotNameEn(x.blot) : '')}${x.rec ? ' · ' + esc(App.expoLabel(x.rec)) : ''}</span></div>`
       + `<p class="qd-sub">${showNorm ? esc(`${qName(x.row)} / ${qDenomLabel(b, x)}`) + (x.reference ? ' · ' + esc(L('相对对照组均值：', 'relative to reference-group mean: ') + (x.reference.group || L('无效对照组', 'invalid reference'))) : '') : L('原始信号（已扣背景）', 'Raw signal (background-subtracted)')}</p>`
       + (x.isControl ? `<p class="hint">${L('统一内参：这里显示实际分母，不是除以自身后的 1。', 'Figure loading control: these are the actual denominators, not self-normalised ones.')}</p>` : '')
       + `<p class="hint">${x.roi.mode === 'fixed' ? L('固定定量框', 'Fixed quantification ROI') + ` · ${x.roi.width} × ${x.roi.height} px` : L('高级：自适应峰宽', 'Advanced: adaptive peak width')}${x.roi.reviewed ? L(' · 已确认当前来源', ' · current source reviewed') : L(' · 初始建议或来源已变，请核对', ' · suggested or source changed; review required')}</p><button class="btn sm" id="qEditRoi">${L('调整定量框…', 'Adjust quantification ROIs…')}</button>`
       + `<svg class="qchart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(L('各道数值', 'Values by lane'))}"><line class="qzero" x1="${pL}" x2="${W - pL}" y1="${zero.toFixed(1)}" y2="${zero.toFixed(1)}" stroke="#d4d9df"/>${bars}</svg>`
-      + stats + lin
+      + stats + lin + laneNotes
       + mine.map(t => `<p class="qd-line" style="color:var(--warn)">⚠ ${esc(t)}</p>`).join('')
       + (showNorm ? x.exclusions.map((reason, index) => reason ? `<p class="qd-line">${L('第', 'Lane ')}${b.lanes[index]}${L('道：', ': ')}${esc(qExclusion(reason))}</p>` : '').join('') : '');
     $('qEditRoi').onclick = event => G.WBQuantROI.open(x.row.id, qRender, event.currentTarget);
@@ -838,21 +886,36 @@
 
   function qCopyTable() {
     const blocks = App.quantData(), view = qState.view, lines = [];
+    let satCells = 0, weakCells = 0;
     blocks.forEach(b => {
       const names = b.lanes.map((j, i) => (App.columnData(b.id).lanes[j - 1] || {}).name || `lane ${i + 1}`);
       lines.push([L('蛋白', 'Protein'), ...names].join('\t'));
       b.rows.forEach(x => {
-        const rel = qRel(x);
-        const vals = view === 'norm' && !x.isControl
-          ? (rel ? rel.map(v => (v == null ? '' : v.toFixed(3))) : x.d.map(() => ''))
-          : x.d.map(v => (!v ? '' : (v.quantifiable ? v.volume.toFixed(2) : (v.saturated ? 'SAT' : 'n/q'))));
+        const rel = qRel(x), isNorm = view === 'norm' && !x.isControl;
+        const vals = isNorm
+          ? (rel ? rel.map((v, idx) => {
+              if (v == null) return '';
+              if (x.laneSaturated && x.laneSaturated[idx]) satCells++;
+              else if (x.laneWeak && x.laneWeak[idx]) weakCells++;
+              return v.toFixed(3);
+            }) : x.d.map(() => ''))
+          : x.d.map((v, idx) => {
+              if (!v || !v.quantifiable) return '';
+              if (x.rawSaturated && x.rawSaturated[idx]) satCells++;
+              else if (x.rawWeak && x.rawWeak[idx]) weakCells++;
+              return v.volume.toFixed(2);
+            });
         lines.push([qName(x.row) + (x.isControl ? ' (loading control; background-subtracted source signal)' : ''), ...vals].join('\t'));
       });
       lines.push('');
     });
     const t = lines.join('\n');
-    const done = () => toast(L('表格已复制（可直接粘进 Excel / Prism）', 'Table copied (paste straight into Excel or Prism)'));
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, () => prompt(L('复制下面的表格：', 'Copy the table below:'), t));
+    const warnSuffix = (satCells || weakCells)
+      ? L(`（注意：含 ${satCells ? satCells + ' 个过曝值' : ''}${satCells && weakCells ? '、' : ''}${weakCells ? weakCells + ' 个极弱信号值' : ''}，数值仅供参考）`,
+          ` (Note: includes ${satCells ? satCells + ' saturated' : ''}${satCells && weakCells ? ' and ' : ''}${weakCells ? weakCells + ' low-signal' : ''} value${satCells + weakCells === 1 ? '' : 's'})`)
+      : '';
+    const doneCopy = () => toast(L('表格已复制（纯数字，可直接粘进 Excel / Prism）', 'Table copied (numbers ready for Excel or Prism)') + warnSuffix, (satCells || weakCells) ? 4200 : 2600);
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(doneCopy, () => prompt(L('复制下面的表格：', 'Copy the table below:'), t));
     else prompt(L('复制下面的表格：', 'Copy the table below:'), t);
   }
 
@@ -898,6 +961,7 @@
   };
   $('qCsv').onclick = () => exportQuant();
   $('qJson').onclick = () => exportQuantJson();
+  if ($('qIncludeSat')) $('qIncludeSat').onchange = event => { App.setQuant({ includeSaturatedInStats: event.target.checked }); qRender(); };
   $('qExposureCheck').onchange = event => { App.setQuant({ exposureCheck: event.target.checked }); qRender(); };
   [['qSampleUnit', 'sampleUnit'], ['qPlotStyle', 'plotStyle'], ['qErrorBars', 'errorBars']].forEach(([identifier, setting]) => {
     $(identifier).onchange = event => {
@@ -1084,10 +1148,85 @@
     $('applyDefaultLanes').disabled=!(+draft>0)||!S().rows.length;
     $('defaultLanesHint').textContent=n?L(`自动识别参考 ${n} 道，清晰区域保留各自数量；新手动框以此起步。仅点击「统一已有框」才强制统一。`,`Detection uses ${n} as a reference; clear regions keep their own counts. New manual boxes start with it. Only Apply count forces existing boxes to match.`):L('留空自动计数；填写后，新加的框按此数量定位。','Leave blank for automatic counting; set a count for newly added boxes.');
   }
-  $('dividerLane').onchange=done(e=>{const b=App.blot(App.viewBlot);if(b)b.dividerLane=e.target.value?Math.max(1,Math.min(60,Math.round(+e.target.value)||1)):null;});
+  function dividerSummaryText(b) {
+    if (!b || !App.blotSplitActive(b)) return '';
+    const lc = b.leftLaneCount, rc = b.rightLaneCount, dl = b.dividerLane;
+    if (lc && rc) {
+      const m = dl || (lc + 1);
+      return L(
+        `将按第 ${m} 道 Marker 拆成左 ${lc} 道、右 ${rc} 道，并自动排成左右两列并列成图（也可在中间膜图上直接拖动橙色 M 分隔线）。`,
+        `Splits each strip at Marker lane ${m} into ${lc} left and ${rc} right lanes, arranged side by side in two figure columns (or drag the amber M divider line on the strip).`
+      );
+    }
+    if (lc && !rc) {
+      const m = dl || (lc + 1);
+      return L(
+        `将按第 ${m} 道 Marker 拆成左侧 ${lc} 道、右侧自动计数，并自动排成左右两列并列成图（可在膜图上拖动橙色 M 分隔线微调）。`,
+        `Splits each strip at Marker lane ${m} into ${lc} left lanes and auto-counted right lanes, arranged in two side-by-side columns (drag the amber M divider on the strip to adjust).`
+      );
+    }
+    if (!lc && rc) {
+      const mText = dl ? L(`第 ${dl} 道 `, `lane ${dl} `) : '';
+      return L(
+        `将按中间 ${mText}Marker 拆成左侧自动计数、右侧 ${rc} 道，并自动排成左右两列并列成图（可在膜图上拖动橙色 M 分隔线微调）。`,
+        `Splits each strip at the middle Marker ${mText}into auto-counted left lanes and ${rc} right lanes, arranged in two side-by-side columns (drag the amber M divider on the strip to adjust).`
+      );
+    }
+    const mNote = dl ? L(`（当前约第 ${dl} 道）`, ` (currently around lane ${dl})`) : '';
+    return L(
+      `将在中间 Marker${mNote}处拆开左右两半，两侧各自识别泳道数并自动排成左右两列（可在中间膜图上直接拖动橙色 M 分隔线对准）。`,
+      `Splits each strip at the middle Marker${mNote}, detects left and right lane counts independently, and arranges them in two side-by-side columns (drag the amber M divider on the strip to align).`
+    );
+  }
+  function syncPieceSplitInputs() {
+    const b = S() && App.blot(App.viewBlot);
+    const splitOn = App.blotSplitActive(b);
+    $('stripModeContinuous')?.classList.toggle('on', !splitOn);
+    $('stripModeContinuous')?.setAttribute('aria-checked', String(!splitOn));
+    $('stripModeSplit')?.classList.toggle('on', splitOn);
+    $('stripModeSplit')?.setAttribute('aria-checked', String(splitOn));
+    $('stripContinuousFields')?.classList.toggle('hidden', splitOn);
+    $('stripSplitFields')?.classList.toggle('hidden', !splitOn);
+    if (!b) return;
+    if ($('leftLanesBefore') && document.activeElement !== $('leftLanesBefore')) $('leftLanesBefore').value = b.leftLaneCount || '';
+    if ($('rightLanesBefore') && document.activeElement !== $('rightLanesBefore')) $('rightLanesBefore').value = b.rightLaneCount || '';
+    if ($('dividerLane') && document.activeElement !== $('dividerLane')) $('dividerLane').value = b.dividerLane || '';
+    if ($('dividerPreviewHint')) $('dividerPreviewHint').textContent = dividerSummaryText(b);
+  }
+  $('stripModeContinuous').onclick = done(() => {
+    const b = App.blot(App.viewBlot);
+    if (b) { App.setBlotSplit(b, { mode: 'continuous' }); syncPieceSplitInputs(); G.View.draw(); }
+  });
+  $('stripModeSplit').onclick = done(() => {
+    const b = App.blot(App.viewBlot);
+    if (b) { App.setBlotSplit(b, { mode: 'split' }); syncPieceSplitInputs(); G.View.draw(); }
+  });
+  $('leftLanesBefore').addEventListener('input', e => {
+    const b = S() && App.blot(App.viewBlot); if (!b) return;
+    const v = e.target.value ? Math.max(1, Math.min(60, Math.round(+e.target.value) || 1)) : null;
+    App.setBlotSplit(b, { mode: 'split', leftLaneCount: v, dividerLane: v ? v + 1 : b.dividerLane, dividerFrac: null });
+    syncPieceSplitInputs(); G.View.draw();
+  });
+  $('leftLanesBefore').addEventListener('change', done());
+  $('rightLanesBefore').addEventListener('input', e => {
+    const b = S() && App.blot(App.viewBlot); if (!b) return;
+    const v = e.target.value ? Math.max(1, Math.min(60, Math.round(+e.target.value) || 1)) : null;
+    App.setBlotSplit(b, { mode: 'split', rightLaneCount: v, dividerFrac: null });
+    syncPieceSplitInputs(); G.View.draw();
+  });
+  $('rightLanesBefore').addEventListener('change', done());
+  $('dividerLane').addEventListener('input', e => {
+    const b = S() && App.blot(App.viewBlot); if (!b) return;
+    const v = e.target.value ? Math.max(1, Math.min(61, Math.round(+e.target.value) || 1)) : null;
+    const patch = { mode: 'split', dividerLane: v, dividerFrac: null };
+    if (v && b.leftLaneCount && b.leftLaneCount !== v - 1) patch.leftLaneCount = v > 1 ? v - 1 : null;
+    App.setBlotSplit(b, patch);
+    syncPieceSplitInputs(); G.View.draw();
+  });
+  $('dividerLane').addEventListener('change', done());
   function renderPieces() {
     syncDefaultLanes();
-    $('dividerLane').value=App.blot(App.viewBlot)?.dividerLane||'';
+    syncPieceSplitInputs();
     const st = S(), box = $('pieceList');
     box.innerHTML = st.blots.map(b => {
       const np = (b.pieces || []).length, ls = (b.pieces || []).map(p => p.letter).sort().join(' ');
@@ -1143,7 +1282,88 @@
   window.addEventListener('resize',()=>{if(popOpen)placePopAt(pop.offsetLeft,pop.offsetTop);});
   function dropPop() { popOpen = false; popCancel = popAccept = null; pop.classList.add('hidden'); }
   document.addEventListener('mousedown', e => { if (popOpen && !pop.contains(e.target) && !e.target.classList.contains('more') && e.target !== $('editor')) closePop(); });
-  const shortName = name => name.replace(/\s*\(.*?\)/g, '').replace(/\*$/, '');
+  function openUnifyHeightPopover(anchor, preferredScope) {
+    if (!S() || !S().rows.some(r => !r.hidden)) {
+      toast(L('还没有可统一高度的蛋白框，请先在第 3 步生成或添加蛋白框', 'No protein boxes to unify yet; generate or add boxes in step 3 first'));
+      return;
+    }
+    if (popOpen) closePop();
+    const selList = App.boxSelection(), hasMulti = selList.length >= 2, oneSel = selList[0] || null;
+    const cols = App.layoutColumns(), multiCols = cols.length > 1;
+    const activeColRows = App.rowsInColumn(App.activeColumn).filter(r => !r.hidden);
+    let initScope = 'all';
+    if (preferredScope === 'selected' && hasMulti) initScope = 'selected';
+    else if (hasMulti) initScope = 'selected';
+    else if (preferredScope === 'column' && multiCols && activeColRows.length) initScope = 'column';
+    const medForScope = sc => {
+      const list = App.unifyTargets(sc).map(t => App.boxDimensions(t.row, t.sg).height).sort((a, b) => a - b);
+      if (!list.length) return 48;
+      const v = list.length % 2 ? list[(list.length - 1) / 2] : (list[list.length / 2 - 1] + list[list.length / 2]) / 2;
+      return Math.round(v);
+    };
+    const selPx = oneSel ? Math.round(App.boxDimensions(oneSel.row, oneSel.sg).height) : null;
+    const initMed = medForScope(initScope);
+    const initRef = oneSel && !hasMulti ? 'selected' : 'median';
+    const activeColObj = cols.find(c => c.id === App.activeColumn);
+    const colLabel = activeColObj && activeColObj.title ? activeColObj.title : L(`第 ${cols.indexOf(activeColObj) + 1} 列`, `Column ${cols.indexOf(activeColObj) + 1}`);
+    pop.innerHTML = `<div class="unify-height-pop">
+      <h4>${L('统一蛋白框裁切高度', 'Unify protein box crop height')}</h4>
+      <div class="uh-group">
+        <div class="uh-title">${L('基准高度（原图像素）', 'Reference height (source pixels)')}</div>
+        ${oneSel ? `<label class="uh-opt"><input type="radio" name="uhRef" value="selected"${initRef === 'selected' ? ' checked' : ''}><span>${L(`按当前选中框（<b>${esc(App.boxLabel(oneSel.sg))} · ${selPx} px</b>）`, `Match selected box (<b>${esc(App.boxLabel(oneSel.sg))} · ${selPx} px</b>)`)}</span></label>` : ''}
+        <label class="uh-opt"><input type="radio" name="uhRef" value="median"${initRef === 'median' ? ' checked' : ''}><span id="uhMedianText">${L(`按中位数高度（<b>${initMed} px</b>）`, `Median height (<b>${initMed} px</b>)`)}</span></label>
+        <label class="uh-opt uh-custom"><input type="radio" name="uhRef" value="custom"><span>${L('自定义高度', 'Custom height')}</span><input type="number" id="uhCustomPx" class="num" min="8" max="2000" step="1" value="${selPx || initMed}"><span>px</span></label>
+      </div>
+      <div class="uh-group">
+        <div class="uh-title">${L('作用范围', 'Apply to')}</div>
+        ${hasMulti ? `<label class="uh-opt"><input type="radio" name="uhScope" value="selected"${initScope === 'selected' ? ' checked' : ''}><span>${L(`仅当前多选框（${selList.length} 个）`, `Selected boxes only (${selList.length})`)}</span></label>` : ''}
+        ${multiCols && activeColRows.length ? `<label class="uh-opt"><input type="radio" name="uhScope" value="column"${initScope === 'column' ? ' checked' : ''}><span>${L(`仅当前排版列（${esc(colLabel)} · ${activeColRows.length} 行）`, `Current layout column (${esc(colLabel)} · ${activeColRows.length} rows)`)}</span></label>` : ''}
+        <label class="uh-opt"><input type="radio" name="uhScope" value="all"${initScope === 'all' ? ' checked' : ''}><span>${L(`全部可见蛋白行（${S().rows.filter(r => !r.hidden).length} 行）`, `All visible protein rows (${S().rows.filter(r => !r.hidden).length} rows)`)}</span></label>
+      </div>
+      <p class="hint">${L('仅对称收放原图上下裁切边界，保持真实 1:1 像素比例不拉伸；Ctrl+Z 可撤回。', 'Adjusts top/bottom crop bounds symmetrically without stretching pixels; Ctrl+Z undoes.')}</p>
+      <div class="actions"><button type="button" class="btn sm" id="uhCancel">${L('取消', 'Cancel')}</button><button type="button" class="btn sm primary" id="uhApply">${L('立即统一', 'Unify now')}</button></div>
+    </div>`;
+    placePop(anchor || $('btnUnifyHeightStep3') || document.body);
+    const customInput = pop.querySelector('#uhCustomPx');
+    customInput.addEventListener('focus', () => {
+      const r = pop.querySelector('input[name="uhRef"][value="custom"]');
+      if (r) r.checked = true;
+    });
+    pop.querySelectorAll('input[name="uhScope"]').forEach(radio => radio.addEventListener('change', () => {
+      const sc = pop.querySelector('input[name="uhScope"]:checked')?.value || 'all';
+      const m = medForScope(sc);
+      const medEl = pop.querySelector('#uhMedianText');
+      if (medEl) medEl.innerHTML = L(`按中位数高度（<b>${m} px</b>）`, `Median height (<b>${m} px</b>)`);
+    }));
+    const applyNow = () => {
+      const refMode = pop.querySelector('input[name="uhRef"]:checked')?.value || 'median';
+      const scope = pop.querySelector('input[name="uhScope"]:checked')?.value || 'all';
+      const customPx = +customInput.value;
+      if (refMode === 'custom' && !(customPx >= 6)) {
+        toast(L('请输入有效的像素高度（至少 6 px）', 'Enter a valid pixel height (at least 6 px)'));
+        customInput.focus();
+        return;
+      }
+      const res = App.unifyBoxHeights({ scope, refMode, customPx });
+      closePop();
+      if (res.count > 0) {
+        App.commit();
+        toast(L(`已按 ${Math.round(res.refHeight)} px 统一 ${res.count} 个蛋白框的裁切高度（Ctrl+Z 可撤销）`,
+          `Unified crop height of ${res.count} protein box${res.count === 1 ? '' : 'es'} to ${Math.round(res.refHeight)} px (Ctrl+Z to undo)`), 3600);
+      }
+    };
+    pop.querySelector('#uhCancel').onclick = () => closePop();
+    pop.querySelector('#uhApply').onclick = applyNow;
+    customInput.addEventListener('keydown', e => {
+      if (composing(e)) return;
+      if (e.key === 'Enter') { e.preventDefault(); applyNow(); }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePop(); }
+    });
+  }
+  if ($('btnUnifyHeightStep3')) $('btnUnifyHeightStep3').onclick = e => { e.stopPropagation(); openUnifyHeightPopover($('btnUnifyHeightStep3'), App.boxSelection().length >= 2 ? 'selected' : 'all'); };
+  if ($('btnUnifyHeightStage')) $('btnUnifyHeightStage').onclick = e => { e.stopPropagation(); openUnifyHeightPopover($('btnUnifyHeightStage'), App.boxSelection().length >= 2 ? 'selected' : 'all'); };
+  if ($('unifySelectedBoxes')) $('unifySelectedBoxes').onclick = e => { e.stopPropagation(); openUnifyHeightPopover($('unifySelectedBoxes'), 'selected'); };
+  const shortName = name => String(name || '').replace(/\s*\(.*?\)/g, '').replace(/\*$/, '');
   /* size of a marker band: the ladder's sizes (the suggested one highlighted; Enter takes it) or any value. A new
    * mark: Esc or a click elsewhere drops it; the next band clicked accepts the suggestion. was: the piece's marks
    * before (null: none — left without a choice, it stays so) */
@@ -1803,6 +2023,9 @@
     const b = App.blot(App.viewBlot), rec = G.View.curImage();
     $('fitSel').disabled = !App.selRow;
     const dimensionRow = App.row(App.selRow), dimensionSegment = dimensionRow && (dimensionRow.segs.find(segment => App.boxId(segment) === App.selSeg) || dimensionRow.segs[0]);
+    const hasVisibleRows = st.rows.some(r => !r.hidden);
+    if ($('btnUnifyHeightStep3')) $('btnUnifyHeightStep3').disabled = !hasVisibleRows;
+    if ($('btnUnifyHeightStage')) $('btnUnifyHeightStage').classList.toggle('hidden', !hasVisibleRows || App.curStep < 3);
     $('boxDimensions').classList.toggle('hidden', !dimensionSegment || App.curStep !== 3);
     if (dimensionSegment) {
       const size = App.boxDimensions(dimensionRow, dimensionSegment);
@@ -2443,9 +2666,12 @@
       } else if (blocked) {
         msg = L('定量：<b>选一个内参</b>（或总蛋白图），右边才会出比值', 'Quantification: <b>choose a control</b> (or a total-protein picture) to get ratios');
         act = () => { const el = $('qDep').querySelector('select'); if (el) { el.focus(); flash(el); } };
-      } else if (snap.blocks.some(block => block.warnings.some(warning => warning.code === 'reference-invalid'))) {
-        msg = L('定量：<b>请核对对照组</b>，原分组已改变或没有有效参考值', 'Quantification: <b>check the reference group</b>; it changed or has no valid reference values');
-        act = () => flash('qReferences');
+      } else if (snap.blocks.some(block => block.warnings.some(warning => ['reference-invalid', 'reference-saturated'].includes(warning.code)))) {
+        const allSat = snap.blocks.some(block => block.warnings.some(warning => warning.code === 'reference-saturated'));
+        msg = allSat
+          ? L('定量：<b>对照组泳道均过曝</b>（默认不计入均值），请换短曝光或勾选计入过曝泳道', 'Quantification: <b>reference-group lanes are saturated</b> (excluded from mean by default) — use a shorter exposure or tick include saturated')
+          : L('定量：<b>请核对对照组</b>，原分组已改变或没有有效参考值', 'Quantification: <b>check the reference group</b>; it changed or has no valid reference values');
+        act = () => flash(allSat ? 'qIncludeSat' : 'qReferences');
       } else {
         msg = L('定量：已按当前框选与曝光计算，可预览定量图或导出数据', 'Quantification: measured from the current boxes and exposures — preview the plot or export data');
         done = true; act = () => flash('qPlotShow');
@@ -2464,11 +2690,18 @@
       msg = L('第 1 步：同一拍摄布局的图放一组，再选各组的 <b>Marker 参考图</b>（★），完成后点"确认分组"', 'Step 1: group pictures of the same capture layout, choose each <b>marker reference</b> (★), then confirm');
       coachAct = () => flash('next1');
     } else if (n === 2) {
-      const bn = st.blots.length > 1 && esc(App.blotName(App.blot(App.viewBlot)));
+      const curBlot = App.blot(App.viewBlot), bn = st.blots.length > 1 && esc(App.blotName(curBlot));
       const many = bn ? L(`（${bn}${pcUnseen() ? '，看完再看下一组' : ''}）`, ` (${bn}${pcUnseen() ? ', then the next group' : ''})`) : '';
-      msg = L(`第 2 步：确认前先填<b>预计泳道数（可选）</b>，再检查蓝框${many}；各框独立识别，不强制统一条数`,
-        `Step 2: set <b>expected lanes (optional)</b> before confirming, then check the blue boxes${many}; each box keeps its own count`);
-      coachAct = () => {flash('defaultLanesBefore');$('defaultLanesBefore').focus();};
+      const splitOn = App.blotSplitActive(curBlot);
+      msg = splitOn
+        ? L(`第 2 步：已选<b>中间有 Marker 分隔</b>，在膜图上拖动橙色分隔线或填左/右道数，生成时将自动排成左右两列${many}`,
+            `Step 2: <b>middle Marker split</b> active — drag the amber divider on the strip or set left/right expected lanes for automatic two-column layout${many}`)
+        : L(`第 2 步：确认前先选样本排布、填<b>预计泳道数（可选）</b>，再检查蓝框${many}；各框独立识别`,
+            `Step 2: choose sample layout and set <b>expected lanes (optional)</b> before confirming, then check the blue boxes${many}; each box keeps its own count`);
+      coachAct = () => {
+        const target = splitOn ? 'leftLanesBefore' : 'defaultLanesBefore';
+        flash(target); $(target)?.focus();
+      };
     } else if (n === 3) {
       if (!vis.length) { msg = L('第 3 步：没找到蛋白条带，<b>点这里</b>再到膜上点一下放一个框', 'Step 3: no protein bands found. <b>Click here</b>, then click on the membrane to place a box'); coachAct = () => App.setMode('addrow'); }
       else {
@@ -2656,7 +2889,7 @@
    * The panel, the CSV, the JSON and the methods paragraph are all built from App.quantData(), so what the
    * user reads on screen and what lands in the supplement cannot drift apart. */
   const qName = r => (r && r.name) || '?';
-  const qVol = v => !v ? '' : (v.volume == null ? '' : v.volume.toFixed(2)) + (v.quantifiable ? '' : (v.saturated ? ' (SAT)' : ' (n/q)'));
+  const qVol = v => !v ? '' : (v.volume == null ? '' : v.quantifiable ? v.volume.toFixed(2) : 'n/q');
   const qDenomLabel = (blk, x) => {
     const s = blk.settings;
     if (s.method === 'control') { const control = App.row(x.control); return control ? qName(control) : 'loading control'; }
@@ -2677,6 +2910,7 @@
       'control not quantifiable': L('对应内参泳道不可定量', 'Corresponding control lane not quantifiable'),
       'control non-positive': L('对应内参信号不大于零', 'Corresponding control signal is not positive'),
       'missing or invalid loading control': L('未选择有效内参', 'No valid loading control selected'),
+      'reference group saturated': L('对照组所有泳道均过曝（默认不计入均值）', 'All reference-group lanes are saturated (excluded from mean by default)'),
       'invalid reference group': L('对照组均值无效', 'Invalid reference-group mean')
     };
     return labels[reason] || G.WBQuantROI.reason(reason || '');
@@ -2689,6 +2923,7 @@
       case 'roi-method-updated': return en ? 'This project used the earlier adaptive method. Fixed-ROI suggestions now recalculate its values; review and apply a template for each protein before interpreting the results.' : '此项目原用自适应积分；当前已按固定框建议重算，数值可能改变。请逐蛋白核对并应用定量框后再解释结果。';
       case 'no-control': return en ? 'No loading control is chosen, so no ratios are reported.' : '还没有指定内参，因此不给比值。';
       case 'reference-invalid': return en ? `${nm}: the reference group is missing, overlapping or has no positive mean; no relative values are reported.` : `${nm}：对照组已改变、分组重叠或均值无效，不生成相对倍数。`;
+      case 'reference-saturated': return en ? `${nm}: all lanes in the selected reference group are saturated and excluded from the reference-group mean by default; switch to a shorter exposure or tick "Include saturated lanes in group mean / SD".` : `${nm}：所选对照组的全部泳道均过曝（默认不计入对照组均值）；请改用更短曝光，或在左侧勾选“分组均值 / SD 计入过曝泳道”。`;
       case 'control-missing': return en ? 'The chosen control row is not part of this figure.' : '指定的内参行不在当前成图里。';
       case 'no-total': return en ? 'No total-protein picture is chosen, so no ratios are reported.' : '还没有选择总蛋白图，因此不给比值。';
       case 'total-not-stain': return en ? 'A total-protein signal could not be prepared from the chosen picture. Check its source and band polarity.'
@@ -2740,9 +2975,11 @@
       lines.push([]);
       blk.rows.forEach(x => x.d.forEach((v, i) => {
         if (!v) return;
+        const flags = (x.warningFlags && x.warningFlags[i] || []).join(';');
+        const inStats = x.includedInStats && x.includedInStats[i] ? 'yes' : 'no';
         detail.push([qName(x.row), qMembrane(x), qExpo(x), names[i], v.volume, v.background, v.bgNoise, v.snr, v.widthPx, v.excludedFrac, x.rec && x.rec.bits != null ? x.rec.bits : '', v.quantifiable ? 'yes' : 'no', v.grade,
           x.source.image, x.source.exposureSeconds ?? '', JSON.stringify({ ...x.source.lanes[i], sampledBounds: v.bounds, backgroundBounds: v.backgroundBounds }), x.exclusions[i] || '',
-          x.roi.mode, v.heightPx ?? '', v.areaPx ?? '', v.rawSum ?? '', JSON.stringify(x.roi)]);
+          x.roi.mode, v.heightPx ?? '', v.areaPx ?? '', v.rawSum ?? '', JSON.stringify(x.roi), flags, inStats]);
       }));
       // what divided the volume, so the division can be redone without this tool
       if (s.method !== 'none') blk.rows.forEach(x => {
@@ -2750,7 +2987,8 @@
         x.denom.forEach((dv, i) => norm.push([qName(x.row), qMembrane(x), names[i], qDenomLabel(blk, x), dv ?? '', x.norm && x.norm[i] != null ? x.norm[i] : '',
           x.reference ? x.reference.group || '' : '', x.reference ? x.reference.mean ?? '' : '', x.relative ? x.relative[i] ?? '' : '', x.exclusions[i] || '',
           x.controlSource ? JSON.stringify({ row: x.controlSource.row, column: x.controlSource.column, image: x.controlSource.image,
-            exposureSeconds: x.controlSource.exposureSeconds, ...x.controlSource.lanes[i] }) : '']));
+            exposureSeconds: x.controlSource.exposureSeconds, ...x.controlSource.lanes[i] }) : '',
+          (x.warningFlags && x.warningFlags[i] || []).join(';'), x.includedInStats && x.includedInStats[i] ? 'yes' : 'no']));
       });
       (linByBlock[bi] || []).forEach(o => {
         const f = o.fit, fit = qFit(f), coverage = f.coverage;
@@ -2763,17 +3001,17 @@
       });
       blk.rows.forEach(x => [...(x.volumeConditions || []).map(stat => ({ ...stat, scale: 'volume' })),
         ...(x.conditions || []).map(stat => ({ ...stat, scale: x.reference ? 'fold of reference-group mean' : 'control ratio' }))].forEach(c => {
-        if (!c.n) return;
-        cond.push([qName(x.row), qMembrane(x), c.text || `lanes ${c.from}-${c.to}`, c.scale, c.n, c.mean.toFixed(5), c.sd == null ? '' : c.sd.toFixed(5), c.cv == null ? '' : c.cv.toFixed(4)]);
+        if (!c.n && !c.saturatedExcluded) return;
+        cond.push([qName(x.row), qMembrane(x), c.text || `lanes ${c.from}-${c.to}`, c.scale, c.n, c.mean == null ? '' : c.mean.toFixed(5), c.sd == null ? '' : c.sd.toFixed(5), c.cv == null ? '' : c.cv.toFixed(4), c.saturatedExcluded || 0, c.saturatedIncluded || 0]);
       }));
       qWarnings(blk, linByBlock[bi]).forEach(w => warns.push([qWarnText(w, true)]));
     });
     lines.push(['# normalisation: what each volume was divided by']);
-    lines.push(['protein', 'membrane', 'lane', 'basis', 'denominator', 'normalised', 'reference_group', 'reference_mean', 'displayed_normalised', 'exclusion', 'control_source']);
+    lines.push(['protein', 'membrane', 'lane', 'basis', 'denominator', 'normalised', 'reference_group', 'reference_mean', 'displayed_normalised', 'exclusion', 'control_source', 'warning_flags', 'included_in_group_stats']);
     lines.push(...norm);
     lines.push([]);
     lines.push(['# lane detail: how each volume was measured']);
-    lines.push(['protein', 'membrane', 'exposure', 'lane', 'volume', 'background', 'bg_noise', 'snr', 'width_px', 'excluded_frac', 'bit_depth', 'quantifiable', 'source_grade', 'source_image_id', 'exposure_seconds', 'source_geometry', 'exclusion', 'integration_mode', 'height_px', 'area_px', 'raw_sum', 'roi_template']);
+    lines.push(['protein', 'membrane', 'exposure', 'lane', 'volume', 'background', 'bg_noise', 'snr', 'width_px', 'excluded_frac', 'bit_depth', 'quantifiable', 'source_grade', 'source_image_id', 'exposure_seconds', 'source_geometry', 'exclusion', 'integration_mode', 'height_px', 'area_px', 'raw_sum', 'roi_template', 'warning_flags', 'included_in_group_stats']);
     lines.push(...detail);
     lines.push([]);
     lines.push(['# linearity: does the signal scale with what was loaded (or with exposure)?']);
@@ -2785,11 +3023,12 @@
     lines.push(...points);
     lines.push([]);
     lines.push(['# analysis settings', JSON.stringify(App.quantSettings())]);
+    lines.push(['# include_saturated_in_stats', App.quantSettings().includeSaturatedInStats ? 'true' : 'false']);
     lines.push(['# exposure-time check', App.quantSettings().exposureCheck ? 'requested' : 'not performed']);
     lines.push(['# sample unit', App.quantSettings().sampleUnit, 'descriptive n counts measured lanes, not automatically biological replicates']);
     if (cond.length) {
       lines.push(['# conditions: descriptive summaries of measured lanes (no test is applied)']);
-      lines.push(['protein', 'membrane', 'condition', 'scale', 'n', 'mean', 'sd', 'cv']);
+      lines.push(['protein', 'membrane', 'condition', 'scale', 'n', 'mean', 'sd', 'cv', 'saturated_excluded', 'saturated_included']);
       lines.push(...cond);
       lines.push([]);
     }
@@ -2800,7 +3039,7 @@
     }
     lines.push(['Volumes = sum of (signal - local background) over the band, on the exposure shown in the figure.']);
     lines.push(['Fixed mode: one width/height template per protein, in source pixels; signal = raw_sum - area_px * local median background. The background uses two recorded strips with shared direction, gap and width. Fixed ROI samples use a 1 px grid; no zero clamp or automatic background fallback. Advanced adaptive mode uses the 35% peak-profile width with historical flank/fallback background.']);
-    lines.push(['SAT = saturated measurement; fixed mode rejects any saturated source pixel in its ROI. Advanced adaptive mode omits clipped samples and rejects lanes above 2% clipping. n/q = invalid, outside, overlapping or unavailable ROI/background; no normalised value.']);
+    lines.push(['Saturated or low-SNR measurements are reported at their recorded source-pixel values and flagged in warning_flags (target_saturated, background_saturated, control_saturated, total_saturated, sum_saturated, weak_signal). By default saturated lanes are excluded from group means/SD and reference-group means unless include_saturated_in_stats is true; linearity checks strictly exclude saturated points. n/q = invalid, outside, overlapping or unavailable ROI/background.']);
     lines.push(['source_grade display-8bit = the source carries only 8 bits per channel (an 8-bit acquisition or export); use these volumes only as relative values within one membrane.']);
     lines.push(['Normalised values are target/control ratios. Optional relative expression divides by the positive mean of the explicitly selected reference group, never by the first lane automatically. Normalisation does not validate a saturated or non-proportional signal.']);
     lines.push(['No p-values are reported: n, mean, SD and CV are given so the statistics can be done in the analysis software, where the design is known.']);
@@ -2815,6 +3054,7 @@
       method: s.method,
       settings: s,
       sampleUnit: s.sampleUnit,
+      includeSaturatedInStats: s.includeSaturatedInStats,
       control: s.controlRow ? { row: (App.row(s.controlRow) || {}).name || null, source: s.controlSource } : null,
       totalProteinImage: s.totalImage ? ((App.images.get(s.totalImage) || {}).name || null) : null,
       parameters: App.processingLog().quantification,
@@ -2833,16 +3073,18 @@
           target: x.target,
           reference: x.reference,
           exclusions: x.exclusions,
+          warningFlags: x.warningFlags || [],
+          includedInGroupStats: x.includedInStats || [],
           roi: x.roi,
-          volumes: x.d.map(v => (v ? { volume: v.volume, rawSum: v.rawSum, background: v.background, bgNoise: v.bgNoise, snr: v.snr, mode: v.mode || 'adaptive', widthPx: v.widthPx, heightPx: v.heightPx, areaPx: v.areaPx, bounds: v.bounds, backgroundBounds: v.backgroundBounds, reason: v.reason, excludedFrac: v.excludedFrac, saturated: v.saturated, grade: v.grade, quantifiable: v.quantifiable } : null)),
+          volumes: x.d.map(v => (v ? { volume: v.volume, rawSum: v.rawSum, background: v.background, bgNoise: v.bgNoise, snr: v.snr, mode: v.mode || 'adaptive', widthPx: v.widthPx, heightPx: v.heightPx, areaPx: v.areaPx, bounds: v.bounds, backgroundBounds: v.backgroundBounds, reason: v.reason, excludedFrac: v.excludedFrac, saturated: v.saturated, bgSaturated: !!v.bgSaturated, weak: !!v.weak, grade: v.grade, quantifiable: v.quantifiable } : null)),
           denominator: x.denom || null,
           normalised: x.norm || null,
           relativeNormalised: x.relative || null,
           conditions: (x.conditions || []).map(c => ({ condition: c.text || `lanes ${c.from}-${c.to}`, from: c.from, to: c.to,
             scale: x.reference ? 'fold of reference-group mean' : 'control ratio', unit: s.sampleUnit,
-            n: c.n, mean: c.mean, sd: c.sd, cv: c.cv, values: c.values })),
+            n: c.n, mean: c.mean, sd: c.sd, cv: c.cv, saturatedExcluded: c.saturatedExcluded || 0, saturatedIncluded: c.saturatedIncluded || 0, values: c.values })),
           volumeConditions: (x.volumeConditions || []).map(c => ({ condition: c.text || `lanes ${c.from}-${c.to}`, from: c.from, to: c.to,
-            scale: 'volume', n: c.n, mean: c.mean, sd: c.sd, cv: c.cv, values: c.values }))
+            scale: 'volume', n: c.n, mean: c.mean, sd: c.sd, cv: c.cv, saturatedExcluded: c.saturatedExcluded || 0, saturatedIncluded: c.saturatedIncluded || 0, values: c.values }))
         })),
         linearity: (linByBlock[bi] || []).map(o => ({ protein: o.row.name || null, row: o.row.id, ...o.fit })),
         warnings: qWarnings(blk, linByBlock[bi]).map(w => qWarnText(w, true))
@@ -2857,9 +3099,13 @@
     bits.push(`Band intensities were quantified in BlotFigure ${v} on the exposure shown in each panel.`);
     const fixed = blocks.flatMap(block => block.rows.filter(entry => entry.roi.mode === 'fixed'));
     const adaptive = blocks.flatMap(block => block.rows.filter(entry => entry.roi.mode === 'adaptive'));
-    if (fixed.length) bits.push('Fixed-ROI measurements used one locked width and height per protein, independent of individual-lane peak strength, sampled on a 1-pixel grid in the selected source image. Integrated signal was the ROI sum minus its area multiplied by the local median background; MAD estimates background noise. Two explicit background strips used the same direction, gap and width for every lane of that protein, without automatic fallback. Signed values were retained. Any saturated ROI, out-of-image/crop ROI, unavailable background or overlap with another measured ROI was excluded.');
+    if (fixed.length) bits.push('Fixed-ROI measurements used one locked width and height per protein, independent of individual-lane peak strength, sampled on a 1-pixel grid in the selected source image. Integrated signal was the ROI sum minus its area multiplied by the local median background; MAD estimates background noise. Two explicit background strips used the same direction, gap and width for every lane of that protein, without automatic fallback. Signed values were retained. Out-of-image/crop ROIs, unavailable background regions or ROIs overlapping another measured ROI were excluded.');
     fixed.forEach(entry => bits.push(`${qName(entry.row)}: ${entry.roi.width} x ${entry.roi.height} source pixels; ${entry.roi.backgroundDirection === 'sides' ? 'left/right' : 'above/below'} background strips ${entry.roi.backgroundWidth} px wide at ${entry.roi.gap} px gap; relative angle ${entry.roi.angle} degrees; ${entry.roi.reviewed ? 'the user applied the template to the current source' : 'suggested template, not yet reviewed for the current source'}.`));
-    if (adaptive.length) bits.push(`Advanced adaptive integration was explicitly selected for ${adaptive.map(entry => qName(entry.row)).join(', ')}. Width followed the 35% peak profile, mirrored about the peak and limited to 0.16–1.00 lane spacing; background used flank medians with the historical above/below fallback. Clipped samples were omitted; lanes above 2% clipping were excluded. This mode does not use equal-area templates.`);
+    if (adaptive.length) bits.push(`Advanced adaptive integration was explicitly selected for ${adaptive.map(entry => qName(entry.row)).join(', ')}. Width followed the 35% peak profile, mirrored about the peak and limited to 0.16–1.00 lane spacing; background used flank medians with the historical above/below fallback. Recorded ceiling values of clipped pixels were retained in the integral and flagged as saturated. This mode does not use equal-area templates.`);
+    bits.push(s.includeSaturatedInStats
+      ? 'Saturated and low-SNR (SNR < 3 or <= 0) bands were reported at their recorded source-pixel values with explicit warning flags (clipped lower bounds when target or background pixels were saturated; potentially overestimated ratios when a loading-control lane was saturated); per user setting, saturated lanes were included in group summaries and reference-group means.'
+      : 'Saturated and low-SNR (SNR < 3 or <= 0) bands were reported at their recorded source-pixel values with explicit warning flags (clipped lower bounds when target or background pixels were saturated; potentially overestimated ratios when a loading-control lane was saturated); by default, saturated lanes were excluded from group summaries and reference-group means.');
+    if ((linByBlock || []).flat().length || s.exposureCheck) bits.push('Saturated measurements were strictly excluded from proportionality regressions.');
     const eight = blocks.some(b => b.rows.some(x => x.rec && x.rec.bits != null && x.rec.bits <= 8));
     if (eight) bits.push('Some membranes were recorded at 8 bits per channel; their volumes are therefore compared only within the same membrane.');
     if (s.method === 'control') {
@@ -2927,6 +3173,8 @@
 
   G.UI = { focusProtein, finishImages: async () => { if(App.reviewReturnStep>=3 && S().blots.every(b=>b.boxesReady)) {await App.ensurePrepared(); S().step=Math.max(S().step,App.reviewReturnStep);App.commit();openStep(App.reviewReturnStep);}else await nextStep(1);}, addFiles, markerPopover, flushPending: async () => { if(edit)closeEd(false);closePop(true);if(App.mode==='pieces'){const b=App.blot(App.viewBlot),pcs=G.View.piecesEnd(true);await new Promise(resolve=>applyPieces(b,pcs,false,resolve));if(App.curStep===2)G.View.piecesStart();}if(S())App.commit();}, toast, editRowName, openEd, markPicker, openStep, nextStep, lastFig: () => lastFig, preflight,
     textEditing:{target:textTarget,get current(){return edit;},get box(){return edBox();},close:closeEd,refresh(){syncBar();placeBar();}},
+    syncPieceSplitInputs,
+    openUnifyHeightPopover,
     piecesChanged: () => { $('stPieces').textContent = L('已修改：切换步骤时保存', 'Changed: saved when switching tools'); } };
 
   const qs = new URLSearchParams(location.search);
