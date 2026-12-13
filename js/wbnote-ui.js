@@ -195,7 +195,7 @@
   e.preventDefault();e.stopImmediatePropagation();
  },true);
  prev.addEventListener('click',e=>{if(!tool&&A.mode)return;if(ignoreClick||e.target.closest('[data-note],[data-bracket-end]')){e.preventDefault();e.stopImmediatePropagation();}},true);
- function cancel(){if(drag&&drag.state===A.S&&drag.initial){const target=drag.a||drag.bk;Object.keys(target).forEach(k=>delete target[k]);Object.assign(target,JSON.parse(drag.initial));}drag=null;A.dragging=false;prev.querySelector('#noteGhost')?.remove();mode(null);A.refresh();}
+ function cancel(){const hadDrag=!!drag;if(drag&&drag.state===A.S&&drag.initial){const target=drag.a||drag.bk;Object.keys(target).forEach(k=>delete target[k]);Object.assign(target,JSON.parse(drag.initial));}drag=null;if(hadDrag)A.dragging=false;prev.querySelector('#noteGhost')?.remove();mode(null);if(hadDrag)A.refresh();}
  document.addEventListener('keydown',e=>{if(e.isComposing||document.body.classList.contains('quant-mode'))return;if(e.key==='Escape'&&(drag||tool||!pop.classList.contains('hidden'))){cancel();close();e.stopImmediatePropagation();e.preventDefault();}else if(['Backspace','Delete'].includes(e.key)&&selected&&!e.target.closest('input,textarea,select,[contenteditable=true]')){remove();e.preventDefault();e.stopImmediatePropagation();}},true);
  window.addEventListener('blur',()=>{endPopDrag();if(drag)cancel();});window.addEventListener('resize',()=>{endPopDrag();if(!pop.classList.contains('hidden'))movePop(pop.offsetLeft,pop.offsetTop,!!popPos);});
  const swap=A.onSwap;A.onSwap=()=>{drag=null;selected=null;mode(null);close();swap?.();};

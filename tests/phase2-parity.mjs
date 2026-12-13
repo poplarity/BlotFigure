@@ -751,8 +751,47 @@ export async function phase2Checks(browser, base) {
       const narrowCheck2 = await checkTagMenuCollision();
       assert.deepEqual(narrowCheck2.collisions, [], 'QA-04: .row-menu and .rowtag must not overlap even with right-side kDa labels on Col 1');
 
-      // --- QA-03: Empty/start state hides #angleSlider, #angleNumber and ° unit ---
+      // --- QA-05: Switching modes while idle must NOT schedule spurious refresh or detach #preview SVG DOM, while Esc mid-drag still reverts & refreshes ---
       await page.setViewportSize({ width: 1440, height: 900 });
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const idleModeCheck = await page.evaluate(async () => {
+        const img0 = document.querySelector('#preview svg image[data-row]');
+        let refreshes = 0;
+        BApp.on(what => { if (what === 'refresh') refreshes++; });
+        BApp.setMode('arrow');
+        BApp.setMode('group');
+        BApp.setMode('bracket');
+        BApp.setMode(null);
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await new Promise(r => setTimeout(r, 40));
+        return {
+          refreshes,
+          connected: !!img0 && img0.isConnected,
+          sameNode: img0 === document.querySelector('#preview svg image[data-row]')
+        };
+      });
+      assert.deepEqual(idleModeCheck, { refreshes: 0, connected: true, sameNode: true },
+        'QA-05: App.setMode must never tear down #preview SVG DOM when no NoteUI drag is active');
+
+      // Start dragging the free text note and cancel mid-drag with Escape -> must revert fx and refresh SVG
+      const dragNotePt = await page.evaluate(() => {
+        const a = BApp.S.notes.filter(n => n.kind === 'text').at(-1);
+        const el = document.querySelector(`#preview [data-note="${a.id}"]`);
+        const r = el.getBoundingClientRect();
+        return { id: a.id, fx0: a.fx, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      });
+      await page.mouse.move(dragNotePt.x, dragNotePt.y);
+      await page.mouse.down();
+      await page.mouse.move(dragNotePt.x + 48, dragNotePt.y + 18, { steps: 5 });
+      const midDragFx = await page.evaluate(id => BApp.S.notes.find(n => n.id === id).fx, dragNotePt.id);
+      assert(Math.abs(midDragFx - dragNotePt.fx0) > 0.03, 'mid-drag must update live note fx');
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const revertedFx = await page.evaluate(id => BApp.S.notes.find(n => n.id === id).fx, dragNotePt.id);
+      assert(Math.abs(revertedFx - dragNotePt.fx0) < 1e-6, 'QA-05: Esc mid-drag must revert note fx and refresh preview');
+
+      // --- QA-03: Empty/start state hides #angleSlider, #angleNumber and ° unit ---
       const emptyToolbar = await page.evaluate(() => {
         BApp.resetSession();
         const sl = document.getElementById('angleSlider'), nm = document.getElementById('angleNumber');
