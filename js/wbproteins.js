@@ -283,7 +283,7 @@
       if (r.italic) h = `<i>${h}</i>`;
       if (r.script === 'sup') h = `<sup>${h}</sup>`;
       else if (r.script === 'sub') h = `<sub>${h}</sub>`;
-      if (r.color === 'red') h = `<span style="color:#c92a2a">${h}</span>`;
+      if (r.color === 'red') h = `<span class="prot-run-red">${h}</span>`;
       return h;
     }).join('');
     return item.weight && item.weight >= 600 ? `<b style="font-weight:${item.weight}">${inner}</b>` : inner;
@@ -312,7 +312,7 @@
       }
     });
     const all = customList.concat(extras);
-    return q ? all.filter(it => it.name.toLowerCase().includes(q)) : all.slice(0, 18);
+    return q ? all.filter(it => it.name.toLowerCase().includes(q)) : all.slice(0, Math.max(13, Math.min(24, customList.length)));
   }
 
   function renderQuickBar() {
@@ -328,16 +328,16 @@
     const list = candidateItems(curVal);
 
     quickBar.innerHTML = `<div class="prot-quick-top">`
-      + `<button type="button" class="btn sm${alreadySaved ? '' : ' primary'}" id="btnSaveProtName"${!curVal ? ' disabled' : ''}>${alreadySaved ? L('★ 更新到常用词库', '★ Update saved name') : L('☆ 存为常用蛋白', '☆ Save to library')}</button>`
-      + `<button type="button" class="btn sm ghost" id="btnOpenProtLibBar">${L('整套组合 / 词库…', 'Panels / library…')}</button>`
-      + `<span class="hint" style="margin:0;font-size:11px">${L('点标签填入并跳下一行', 'Click tag to fill & jump next')}</span>`
+      + `<button type="button" class="prot-save-btn${alreadySaved ? ' is-saved' : ''}" id="btnSaveProtName"${!curVal ? ' disabled' : ''}>${alreadySaved ? L('★ 更新到常用词库', '★ Update saved name') : L('☆ 存为常用蛋白', '☆ Save to library')}</button>`
+      + `<button type="button" class="prot-lib-btn" id="btnOpenProtLibBar">${L('整套组合 / 词库…', 'Panels / library…')}</button>`
+      + `<span class="prot-quick-hint">${L('点标签填入并跳下一行', 'Click tag to fill & jump next')}</span>`
       + `</div>`
       + `<div class="prot-quick-chips">`
       + (list.length ? list.map((it, idx) => `<span class="prot-chip-wrap${it.isCustom ? ' custom' : ''}">`
         + `<button type="button" class="prot-chip" data-chip-idx="${idx}" title="${esc(it.isCustom ? L('常用词库（点击填入）', 'Saved name (click to fill)') : L('常用建议（点击填入）', 'Suggested (click to fill)'))}">${it.isCustom ? '★ ' : ''}${renderRichChipHtml(it)}</button>`
         + (it.isCustom ? `<button type="button" class="prot-chip-del" data-del-prot="${esc(it.id)}" title="${esc(L('从常用词库移除', 'Remove from library'))}" aria-label="${esc(L('从常用词库移除', 'Remove from library'))}">×</button>` : '')
         + `</span>`).join('')
-        : `<span class="hint" style="margin:0">${L('无匹配项，点「☆ 存为常用蛋白」即可保存当前输入', 'No match; click Save to library above to store this name')}</span>`)
+        : `<span class="prot-quick-hint">${L('无匹配项，点「☆ 存为常用蛋白」即可保存当前输入', 'No match; click Save to library above to store this name')}</span>`)
       + `</div>`;
 
     const saveBtn = $('btnSaveProtName');

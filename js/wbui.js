@@ -2805,14 +2805,16 @@
     const e = { kind, id, column: App.activeColumn }, el = editEl(e); if (!el) return;
     const r = el.getBoundingClientRect();
     edit = Object.assign(e, { orig: getV(e) || '' });
-    const box = edBox();
+    const box = edBox(), single = !isMultilineKind(kind);
     box.value = edit.orig;
+    box.classList.toggle('is-singleline', single);
     G.Formatting?.opened(edit,box);
     box.style.fontFamily=G.FigureText.fontStack(S().style.fontFamily);
     box.placeholder = kind === 'lane' ? L(`泳道 ${id} 名称`, `Lane ${id} name`) : kind === 'rowname' ? L('蛋白名（如 GAPDH）', 'Protein name (e.g. GAPDH)')
       : kind === 'group' ? L('分组文字', 'Group label') : L('条件名', 'Condition name');
     if (kind === 'rowname') { fed.setAttribute('list', 'protList'); fillDatalist(App.rowKda(App.row(id))); selectRow(id, true); } else fed.removeAttribute('list');
-    const w = Math.max(130, Math.min(240, r.width + 60));
+    const minW = kind === 'rowname' ? 172 : 142;
+    const w = Math.max(minW, Math.min(256, r.width + 64));
     box.style.width = w + 'px';
     box.style.left = clamp(kind === 'rowname' ? r.left - 6 : r.left + r.width / 2 - w / 2, 4, innerWidth - w - 4) + 'px';
     box.style.top = clamp(r.top + r.height / 2 - 15, 56, innerHeight - 40) + 'px';

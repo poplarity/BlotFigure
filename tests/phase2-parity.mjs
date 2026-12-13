@@ -580,6 +580,34 @@ export async function phase2Checks(browser, base) {
       await page.mouse.move(mRect.x1, mRect.y1, { steps: 8 });
       await page.mouse.up();
       assert(await page.evaluate(() => BApp.boxSelection().length >= 2), 'Step 3 Box mode left-drag marquee must select multiple boxes');
+
+      // Also verify #fedBar protein chips & selects have high contrast (never white-on-white) and #floatEd single-line placeholder never wraps/clips
+      await page.evaluate(() => { BApp.S.step = 5; BApp.commit(); UI.openStep(5); });
+      await page.locator('#preview g[data-edit="rowname"]').first().click();
+      await page.waitForSelector('#fedBar:not(.hidden) #protQuickBar:not(.hidden) .prot-chip');
+      const fedContrast = await page.evaluate(() => {
+        const parseRgb = s => (s.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(Number);
+        const lum = ([r, g, b]) => [r, g, b].map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; })
+          .reduce((a, c, i) => a + c * [0.2126, 0.7152, 0.0722][i], 0);
+        const chip = document.querySelector('#fedBar .prot-chip');
+        const wrap = chip.closest('.prot-chip-wrap');
+        const bar = document.getElementById('fedBar');
+        const fg = parseRgb(getComputedStyle(chip).color);
+        const bgWrap = getComputedStyle(wrap).backgroundColor;
+        const bgNums = (bgWrap.match(/[\d.]+/g) || []).map(Number);
+        const barRgb = parseRgb(getComputedStyle(bar).backgroundColor);
+        const alpha = bgNums.length >= 4 ? bgNums[3] : 1;
+        const effBg = [0, 1, 2].map(i => bgNums[i] * alpha + barRgb[i] * (1 - alpha));
+        const l1 = lum(fg), l2 = lum(effBg);
+        const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        const ed = document.getElementById('floatEd');
+        const edCs = getComputedStyle(ed);
+        return { ratio, whiteSpace: edCs.whiteSpace, edH: ed.getBoundingClientRect().height };
+      });
+      assert(fedContrast.ratio >= 5.5, 'protein chip text inside #fedBar must have >= 5.5:1 contrast ratio, got ' + fedContrast.ratio);
+      assert.equal(fedContrast.whiteSpace, 'nowrap');
+      assert(fedContrast.edH <= 36);
+      await page.keyboard.press('Escape');
     });
 
     assert.equal(pageErrors.length, 0, 'unexpected page errors: ' + pageErrors.join(' | '));

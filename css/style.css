@@ -496,10 +496,17 @@ body.quant-chart #btnTIFF, body.quant-chart #btnPPTX, body.quant-chart #btnRaw, 
 .dpiline .ok { color: var(--ok); }
 .dpiline .btn { margin-left: 4px; }
 .float-ta { resize: none; overflow: hidden; line-height: 1.35; display: block; }
-.fed-bar { position: fixed; z-index: 71; display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: #16202c; color: #fff; border-radius: 8px;
-  box-shadow: 0 6px 20px rgba(16,24,40,.25); font-size: 12px; white-space: nowrap; }
+.float-ed.is-singleline { white-space: nowrap; overflow: hidden; height: 30px; line-height: 20px; }
+.fed-bar { position: fixed; z-index: 71; display: flex; align-items: center; gap: 4px; padding: 6px 8px; background: #16202c; color: #fff; border-radius: 9px;
+  box-shadow: 0 8px 26px rgba(16,24,40,.30); font-size: 12px; white-space: nowrap; }
 .fed-bar button { border: none; background: rgba(255,255,255,.13); color: #fff; border-radius: 6px; padding: 3px 8px; font-size: 12px; cursor: pointer; }
-.fed-bar button:hover { background: rgba(255,255,255,.24); }
+.fed-bar button:hover:not(:disabled) { background: rgba(255,255,255,.24); }
+.fed-bar button:disabled { opacity: .45; cursor: default; }
+.fed-bar input[type=number], .fed-bar input[type=text], .fed-bar select { color: var(--text) !important; background-color: #fff !important; height: 24px; font-size: 11.5px; padding-top: 0; padding-bottom: 0; }
+.fed-bar label, .fed-bar .annotation-weight-field, .fed-bar .fed-cond { color: #cbd5e1; font-size: 11.5px; }
+.fed-bar .fed-cond { display: inline-flex; align-items: center; gap: 6px; margin-left: 4px; }
+.fed-bar .fed-cond label { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
+.fed-bar .fed-cond select { width: auto; padding-right: 20px; }
 .fed-lbl { color: #b8c3d1; margin-right: 2px; }
 .fed-size { min-width: 38px; text-align: center; font-variant-numeric: tabular-nums; }
 .fed-hint { color: #8e9aab; margin-left: 4px; }
@@ -1044,15 +1051,34 @@ button.pc-blot:focus-visible { outline:2px solid #2f6feb; outline-offset:2px; }
 .q-col-ctrls{display:flex;flex-direction:column;gap:6px}
 
 /* Custom protein name library & panel quick bar / popover */
-.prot-quick-bar{display:flex;flex-direction:column;gap:5px;margin-top:5px;padding-top:5px;border-top:1px solid rgba(148,163,184,0.3);max-width:420px}
-.prot-quick-top{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
-.prot-quick-chips{display:flex;flex-wrap:wrap;gap:4px;max-height:84px;overflow-y:auto}
-.prot-chip-wrap{display:inline-flex;align-items:center;border:1px solid #cbd5e1;border-radius:5px;background:#fff;overflow:hidden}
+.prot-run-red{color:#c92a2a}
+.prot-quick-bar{flex-basis:100%;display:flex;flex-direction:column;gap:6px;margin-top:4px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.14);max-width:440px;white-space:normal}
+.prot-quick-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.prot-quick-hint{font-size:11px;color:#94a3b8;line-height:1.35}
+.fed-bar button.prot-save-btn{background:#2f6feb;color:#fff;font-weight:600;padding:3px 9px;border:1px solid rgba(147,197,253,.35)}
+.fed-bar button.prot-save-btn:hover:not(:disabled){background:#2563eb}
+.fed-bar button.prot-save-btn:disabled{background:rgba(255,255,255,.11);border-color:rgba(255,255,255,.14);color:#cbd5e1;opacity:.65}
+.fed-bar button.prot-save-btn.is-saved{background:rgba(59,130,246,.28);border-color:#60a5fa;color:#eff6ff}
+.fed-bar button.prot-lib-btn{background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.22);color:#e2e8f0;padding:3px 9px}
+.fed-bar button.prot-lib-btn:hover{background:rgba(255,255,255,.20);color:#fff}
+.prot-quick-chips{display:flex;flex-wrap:wrap;gap:5px;max-height:104px;overflow-y:auto;padding-right:2px}
+.prot-chip-wrap{display:inline-flex;align-items:center;border:1px solid #cbd5e1;border-radius:6px;background:#fff;overflow:hidden}
 .prot-chip-wrap.custom{border-color:#93c5fd;background:#eff6ff}
 .prot-chip{border:none;background:transparent;padding:2px 7px;font-size:11.5px;color:#1e293b;cursor:pointer;line-height:1.35}
 .prot-chip:hover{background:rgba(37,99,235,0.08)}
 .prot-chip-del{border:none;border-left:1px solid #dbeafe;background:transparent;color:#64748b;font-size:11px;padding:2px 5px;cursor:pointer;line-height:1}
 .prot-chip-del:hover{color:#dc2626;background:#fee2e2}
+/* Inside dark #fedBar: harmonious translucent dark pills with crisp white text (never white-on-white!) */
+.fed-bar .prot-quick-chips::-webkit-scrollbar{width:6px}
+.fed-bar .prot-quick-chips::-webkit-scrollbar-thumb{background:rgba(255,255,255,.26);border-radius:4px}
+.fed-bar .prot-chip-wrap{background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.18);border-radius:6px}
+.fed-bar .prot-chip-wrap.custom{background:rgba(47,111,235,.32);border-color:rgba(147,197,253,.55)}
+.fed-bar button.prot-chip{background:transparent;color:#f8fafc;border-radius:0;padding:3px 8px;font-size:12px;line-height:1.35}
+.fed-bar button.prot-chip:hover{background:rgba(255,255,255,.18);color:#fff}
+.fed-bar .prot-chip-wrap.custom button.prot-chip{color:#eff6ff;font-weight:600}
+.fed-bar .prot-run-red{color:#fca5a5}
+.fed-bar button.prot-chip-del{background:transparent;color:#cbd5e1;border-left:1px solid rgba(147,197,253,.35);border-radius:0;padding:3px 6px;font-size:11.5px}
+.fed-bar button.prot-chip-del:hover{background:rgba(239,68,68,.45);color:#fff}
 .prot-lib-pop{width:340px;max-width:calc(100vw - 24px);display:flex;flex-direction:column;gap:8px}
 .prot-panel-list{display:flex;flex-direction:column;gap:5px;max-height:190px;overflow-y:auto}
 .prot-panel-card{display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid #e2e8f0;border-radius:7px;background:#f8fafc}
@@ -1141,6 +1167,7 @@ button.bf-val:hover{background:#e2e8f0}
 .start-preset-edit{flex:none;border:1px solid #bfd6fb;background:#fff;color:#1d4ed8;border-radius:6px;padding:3px 9px;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap}
 .start-preset-edit:hover{background:#eff6ff;border-color:#2f6feb}
 
+.dlg-body .field.inline > input:not(.num):not([type=checkbox]):not([type=radio]){flex:1;min-width:0}
 .dlg-body .btn.ghost,.popover .btn.ghost{color:#475569;border-color:#d5dde7;background:#fff}
 .dlg-body .btn.ghost:hover:not(:disabled),.popover .btn.ghost:hover:not(:disabled){background:#f1f5f9;border-color:#b8c4d4;color:#0f172a}
 .dlg-body .btn.danger{color:var(--danger);border-color:#f5c2c7;background:#fff8f8}
