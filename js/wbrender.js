@@ -291,6 +291,13 @@
     grow(-maxLeft, 0, W + maxRight, H);
     const notes=G.WBNoteRender.build({S,column,preview:P,forPPT,regions:sourceRegions,rowBoxes,W,H,pt,measure,vertical,text,textLines,grow,left:maxLeft,right:maxRight});
     els.push(notes.content);exportSlices.push(...notes.slices);
+    let bodyX0 = -maxLeft, bodyX1 = W + maxRight;
+    (notes.hits || []).forEach(nh => {
+      if (nh.y < H + 1 && nh.y + nh.h > -1) {
+        bodyX0 = Math.min(bodyX0, nh.x);
+        bodyX1 = Math.max(bodyX1, nh.x + nh.w);
+      }
+    });
 
     /* ---- top stack (y grows negative): lane numbers, then either conditions -> lane names (default)
      * or lane names hugging the bands -> conditions above them, then groups ---- */
@@ -490,7 +497,7 @@
     const m = 2, vx = box.x0 - m, vy = box.y0 - m, vw = box.x1 - box.x0 + 2 * m, vh = box.y1 - box.y0 + 2 * m;
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${f(vw / MM)}mm" height="${f(vh / MM)}mm" viewBox="${f(vx)} ${f(vy)} ${f(vw)} ${f(vh)}" font-family="${esc(FT.fontStack(family))}" fill="#000">` +
       `<rect x="${f(vx)}" y="${f(vy)}" width="${f(vw)}" height="${f(vh)}" fill="#fff"/>` + els.join('') + '</svg>';
-    return { sourceRegions,noteHits:notes.hits,fontFamily:family,exportSlices, svg, content: els.join(''), markerFit, vx, vy, w: vw, h: vh, warnings, overlaps, angle, rowBoxes, laneX: X, laneW, figW: W, minPt: usedMin === Infinity ? pt : usedMin };
+    return { sourceRegions,noteHits:notes.hits,fontFamily:family,exportSlices, svg, content: els.join(''), markerFit, vx, vy, w: vw, h: vh, bodyX0, bodyX1, warnings, overlaps, angle, rowBoxes, laneX: X, laneW, figW: W, minPt: usedMin === Infinity ? pt : usedMin };
   }
 
   // A column is an independent lane grid. Composition changes position only, never image data.
@@ -509,7 +516,7 @@
       let p = buildSingle(preview, c, slots, forPPT);
       if (!p.rowBoxes?.length && preview) {
         const w = 75, h = 40;
-        p = { ...p, vx: 0, vy: -12, w, h: h + 12, figW: w, rowBoxes: [], laneX: new Map(), laneW: App.S.style.mmPerLane * MM,
+        p = { ...p, vx: 0, vy: -12, w, h: h + 12, bodyX0: 0, bodyX1: w, figW: w, rowBoxes: [], laneX: new Map(), laneW: App.S.style.mmPerLane * MM,
           content: `<rect x="0" y="0" width="${w}" height="${h}" fill="#f5f8fc" stroke="#9caec3" stroke-dasharray="3 2"/>${text(c.title || L('拖入蛋白区域', 'Drop a region here'), w / 2, 22, 7, 'middle', ' fill="#6a7b90"')}` };
       }
       return { c, p };
@@ -517,7 +524,7 @@
     if (!parts.length) return { svg: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>', w: 10, h: 10, warnings: [], overlaps: [], rowBoxes: [] };
     if (parts.length === 1 && parts[0].p.content && parts[0].p.svg && parts[0].p.rowBoxes.length) {
       const { c, p } = parts[0];
-      return { ...p, columnBoxes: [{ id: c.id, x0: p.vx, x1: p.vx + p.w, y0: p.vy, y1: p.vy + p.h, laneX: p.laneX }] };
+      return { ...p, columnBoxes: [{ id: c.id, x0: p.vx, x1: p.vx + p.w, bodyX0: p.bodyX0 ?? p.vx, bodyX1: p.bodyX1 ?? (p.vx + p.w), y0: p.vy, y1: p.vy + p.h, laneX: p.laneX }] };
     }
     const top = Math.min(...parts.map(({p}) => p.vy)), bottom = Math.max(...parts.map(({p}) => p.vy + p.h));
     const gap = (App.S.style.columnGapMm ?? 6) * MM, rowBoxes = [], columnBoxes = [], content = [],sourceRegions=[],noteHits=[];
@@ -525,7 +532,7 @@
     parts.forEach(({c, p}) => {
       const dx = x - p.vx;
       content.push(`<g data-layout-column="${c.id}" transform="translate(${f(dx)},0)">${p.content || ''}</g>`);
-      columnBoxes.push({ id: c.id, x0: x, x1: x + p.w, y0: top, y1: bottom, laneX: new Map([...p.laneX || []].map(([j, v]) => [j, v + dx])) });
+      columnBoxes.push({ id: c.id, x0: x, x1: x + p.w, bodyX0: dx + (p.bodyX0 ?? p.vx), bodyX1: dx + (p.bodyX1 ?? (p.vx + p.w)), y0: top, y1: bottom, laneX: new Map([...p.laneX || []].map(([j, v]) => [j, v + dx])) });
       (p.rowBoxes || []).forEach(r => rowBoxes.push({ ...r, x0: r.x0 + dx, x1: r.x1 + dx }));
       (p.sourceRegions||[]).forEach(r=>sourceRegions.push({...r,x:r.x+dx}));
       (p.noteHits||[]).forEach(r=>noteHits.push({...r,x:r.x+dx,region:r.region?{...r.region,x:r.region.x+dx}:undefined}));

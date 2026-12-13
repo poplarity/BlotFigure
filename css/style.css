@@ -652,6 +652,7 @@ body.quant-chart #btnTIFF, body.quant-chart #btnPPTX, body.quant-chart #btnRaw, 
 .q-hl.q-integration { border: 1.5px solid #c56813; border-radius: 0; background: rgba(230,155,50,.15); }
 .rowtag { position: absolute; transform: translate(-100%, -50%); pointer-events: auto; cursor: grab; font-size: 11px; font-weight: 700; color: #5b6675;
   background: #eef1f5; border: 1px solid #dde2e8; border-radius: 5px; padding: 1px 5px; white-space: nowrap; user-select: none; }
+.rowtag.is-inset { transform: translate(0, -50%); padding: 0 4px; background: rgba(238,241,245,.92); z-index: 1; }
 .rowtag:hover { color: var(--accent); border-color: #9db8ef; background: #fff; }
 .rowtag.sel { color: #fff; background: var(--accent); border-color: var(--accent); }
 .dropline { position: absolute; height: 0; border-top: 2.5px solid var(--accent); border-radius: 2px; box-shadow: 0 0 0 2px rgba(47,111,235,.18); }
@@ -826,6 +827,7 @@ html[lang=en] .sec.step.reach .sec-head::after { content: "Continue →"; }
 .row-name-link { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-size: 12.5px; font-weight: 600; color: var(--text) !important; }
 .row-name-link:hover { color: var(--accent-dk) !important; }
 .row-menu { position: absolute; transform: translateY(-50%); pointer-events: auto; border: 0; padding: 0 3px; background: transparent; color: var(--muted); cursor: pointer; }
+.row-menu.is-inset { transform: translate(-100%, -50%); border-radius: 4px; background: rgba(255,255,255,.88); box-shadow: 0 0 0 1px rgba(15,23,42,.10); z-index: 1; }
 .row-menu:hover { background: var(--accent-bg); color: var(--accent); }
 .cache-status { height: 28px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: transparent; color: #d6e0ec; font-size: 12.5px; white-space: nowrap; cursor: pointer; }
 .cache-status:hover { background: rgba(255,255,255,.11); color: #fff; }

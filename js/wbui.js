@@ -3104,38 +3104,72 @@
   let prevScale = 1, pdrag = null, ldrag = null, swallowClick = false;
   // rows of the figure on screen, relative to #preview (top / bottom, left / right of the lanes)
   function rowRects(f) {
-    const svg = prev.querySelector('svg'), m = svg && svg.getScreenCTM && svg.getScreenCTM();
-    if (!m || !f || !f.rowBoxes) return [];
-    const pr = prev.getBoundingClientRect(), p = svg.createSVGPoint();
+    const svg = prev.querySelector('svg');
+    if (!svg || !f || !f.rowBoxes) return [];
+    const pr = prev.getBoundingClientRect();
+    svg.getBoundingClientRect(); // flush WebKit SVG layout before reading getScreenCTM()
+    const m = svg.getScreenCTM && svg.getScreenCTM();
+    if (!m) return [];
+    const p = svg.createSVGPoint();
     const at = (x, y) => { p.x = x; p.y = y; const q = p.matrixTransform(m); return { x: q.x - pr.left, y: q.y - pr.top }; };
     return f.rowBoxes.map(rb => { const a = at(rb.x0 ?? 0, rb.y), b = at(rb.x1 ?? f.figW, rb.y + rb.h); return { id: rb.id, columnId: rb.columnId || 'main', x0: a.x, x1: b.x, top: a.y, bot: b.y }; });
   }
   function columnScreenBounds(id) {
-    const svg = prev.querySelector('svg'), m = svg?.getScreenCTM(), c = lastFig?.columnBoxes?.find(c => c.id === id), pr = prev.getBoundingClientRect();
-    if (!m || !c) return { x0: 0, x1: 100 };
+    const svg = prev.querySelector('svg'), c = lastFig?.columnBoxes?.find(c => c.id === id);
+    if (!svg || !c) return { x0: 0, x1: 100 };
+    const pr = prev.getBoundingClientRect();
+    svg.getBoundingClientRect();
+    const m = svg.getScreenCTM?.();
+    if (!m) return { x0: 0, x1: 100 };
     return { x0: m.a * c.x0 + m.e - pr.left, x1: m.a * c.x1 + m.e - pr.left };
+  }
+  function columnBodyBounds(id) {
+    const svg = prev.querySelector('svg'), c = lastFig?.columnBoxes?.find(c => c.id === id);
+    if (!svg || !c) return { x0: 0, x1: 100 };
+    const pr = prev.getBoundingClientRect();
+    svg.getBoundingClientRect();
+    const m = svg.getScreenCTM?.();
+    if (!m) return { x0: 0, x1: 100 };
+    return { x0: m.a * (c.bodyX0 ?? c.x0) + m.e - pr.left, x1: m.a * (c.bodyX1 ?? c.x1) + m.e - pr.left };
   }
   function columnAtX(clientX) {
     const x = clientX - prev.getBoundingClientRect().left;
     let best = App.activeColumn, dist = Infinity;
-    (lastFig?.columnBoxes || []).forEach(c => { const b = columnScreenBounds(c.id), d = x < b.x0 ? b.x0 - x : x > b.x1 ? x - b.x1 : 0; if (d < dist) { dist = d; best = c.id; } });
+    (lastFig?.columnBoxes || []).forEach(c => {
+      const hasRows = App.rowsInColumn(c.id).some(r => !r.hidden);
+      const b = hasRows ? columnBodyBounds(c.id) : columnScreenBounds(c.id);
+      const d = x < b.x0 ? b.x0 - x : x > b.x1 ? x - b.x1 : 0;
+      if (d < dist) { dist = d; best = c.id; }
+    });
     return best;
   }
   function drawRowTags(f) {
     if (inQuant()) return;          // the workspace marks rows itself, and does not reorder them
     const svg = prev.querySelector('svg'); if (!svg) return;
     const ov = document.createElement('div'); ov.className = 'prev-ov'; prev.appendChild(ov);
-    const left = svg.getBoundingClientRect().left - prev.getBoundingClientRect().left;
+    const colOrder = (f?.columnBoxes || []).map(c => ({ id: c.id, ...columnBodyBounds(c.id) }));
+    const colIdxOf = new Map(colOrder.map((c, i) => [c.id, i]));
     rowRects(f).forEach(r => {
       const row = App.row(r.id); if (!row) return;
+      const ci = colIdxOf.get(r.columnId) ?? 0, cur = colOrder[ci] || columnBodyBounds(r.columnId);
+      const prevCol = ci > 0 ? colOrder[ci - 1] : null, nextCol = ci + 1 < colOrder.length ? colOrder[ci + 1] : null;
+      const leftGap = prevCol ? (cur.x0 - prevCol.x1) : Infinity, rightGap = nextCol ? (nextCol.x0 - cur.x1) : Infinity;
+      const midY = (r.top + r.bot) / 2;
       const t = document.createElement('div');
-      t.className = 'rowtag' + (row.id === App.selRow ? ' sel' : ''); t.dataset.row = r.id; t.textContent = shortLabel(row);
+      t.className = 'rowtag' + (row.id === App.selRow ? ' sel' : '') + (leftGap < 28 ? ' is-inset' : '');
+      t.dataset.row = r.id; t.textContent = shortLabel(row);
       t.title = L(`蛋白框 ${modLabel(row)}。上下拖动只调整顺序；左右拖动对齐泳道，设置各自独立`,
         `Boxes ${modLabel(row)}. Drag up or down to reorder only; drag bands left or right to line up lanes. Settings stay independent`);
-      t.style.left = (columnScreenBounds(r.columnId).x0 - 5) + 'px'; t.style.top = ((r.top + r.bot) / 2) + 'px';
+      t.style.left = (leftGap < 28 ? (r.x0 + 2) : (cur.x0 - 4)) + 'px'; t.style.top = midY + 'px';
       ov.appendChild(t);
-      const menu=document.createElement('button'); menu.className='row-menu';menu.dataset.row=r.id;menu.textContent='⋯';menu.title=L('区域设置与 Marker 显示','Region settings and marker visibility');menu.setAttribute('aria-label',menu.title);
-      menu.style.left=(columnScreenBounds(r.columnId).x1+3)+'px';menu.style.top=((r.top+r.bot)/2)+'px';menu.onclick=e=>{e.stopPropagation();markerPopover(row,menu.getBoundingClientRect());};ov.appendChild(menu);
+      const menu = document.createElement('button');
+      menu.className = 'row-menu' + (rightGap < 46 ? ' is-inset' : '');
+      menu.dataset.row = r.id; menu.textContent = '⋯';
+      menu.title = L('区域设置与 Marker 显示', 'Region settings and marker visibility');
+      menu.setAttribute('aria-label', menu.title);
+      menu.style.left = (rightGap < 46 ? (r.x1 - 2) : (cur.x1 + 3)) + 'px'; menu.style.top = midY + 'px';
+      menu.onclick = e => { e.stopPropagation(); markerPopover(row, menu.getBoundingClientRect()); };
+      ov.appendChild(menu);
     });
     ov.insertAdjacentHTML('beforeend', '<div class="dropline hidden"></div><div class="dropbox hidden"></div><div class="droptip hidden"></div>');
   }
@@ -3574,7 +3608,7 @@
   }
   App.on(what => {
     if (what === 'storage') return;
-    if (what === 'empty') { pcSeen.clear(); $('emptyState').classList.remove('hidden'); $('sections').classList.add('hidden'); toolNav.classList.add('hidden'); $('coach').classList.add('hidden'); $('figStatusFoot')?.classList.add('hidden'); $('preview').innerHTML=''; $('figEmpty').classList.remove('hidden'); $('levelBar').classList.add('hidden'); App.curStep=1; G.View.draw(); offerDraft();return; }
+    if (what === 'empty') { document.body.classList.remove('gallery-mode'); pcSeen.clear(); $('emptyState').classList.remove('hidden'); $('sections').classList.add('hidden'); toolNav.classList.add('hidden'); $('coach').classList.add('hidden'); $('figStatusFoot')?.classList.add('hidden'); $('preview').innerHTML=''; $('figEmpty').classList.remove('hidden'); $('levelBar').classList.add('hidden'); App.curStep=1; G.View.draw(); offerDraft();return; }
     if (!S()) return;
     if (what === 'loaded') {
       openSteps.clear(); openSteps.add(S().step); App.stepsStarted=true;
@@ -3589,6 +3623,7 @@
       const dev = qs.get('demo') || qs.get('srcdir') || qs.get('demomove');     // (scripted runs: only with &tour=1)
       if (!seen && (!dev || qs.get('tour'))) setTimeout(showTour, 400);
     }
+    document.body.classList.toggle('gallery-mode', !!S() && App.curStep === 1);
     if (what === 'refresh') { if (renderedColumn !== App.activeColumn) { renderNames(); renderColumns(); renderLanes(); renderAnno(); } updatePreview(); return; }
     if (what === 'select') { if (App.selRow) activateColumn(App.rowColumn(App.row(App.selRow))); if (renderedColumn !== App.activeColumn) { renderNames(); renderColumns(); renderLanes(); renderAnno(); } keepFocus(() => { renderBlots(); renderPieces(); renderMarker(); renderRows(); }); showSelRow(); renderStageHead(); renderSteps(); updatePreview(); G.View.draw(); return; }
     keepFocus(() => { renderBlots(); renderPieces(); renderMarker(); renderRows(); renderNames(); renderColumns(); renderLanes(); renderAnno(); });

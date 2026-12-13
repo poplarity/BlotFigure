@@ -606,8 +606,165 @@ export async function phase2Checks(browser, base) {
       });
       assert(fedContrast.ratio >= 5.5, 'protein chip text inside #fedBar must have >= 5.5:1 contrast ratio, got ' + fedContrast.ratio);
       assert.equal(fedContrast.whiteSpace, 'nowrap');
-      assert(fedContrast.edH <= 36);
+      assert.equal(fedContrast.edH <= 36, true);
       await page.keyboard.press('Escape');
+    });
+
+    await check('QA-01..04 regressions: PrefStorage.removeItem paths, free-text band placement (1-col & 2-col), narrow rowtag/menu spacing & empty toolbar', async () => {
+      // --- QA-01 Path A & B: clear default preset (#clearDefaultPreset) and delete active default preset (.delete-preset) ---
+      await page.evaluate(() => {
+        const p = BApp.savePreset('QA Default A', { style: BApp.defaultStyle(), makeDefault: true });
+        window.__qaPidA = p.id;
+      });
+      assert.equal(await page.evaluate(() => BApp.defaultPresetId() === window.__qaPidA), true);
+      await page.click('#btnFile');
+      await page.click('#btnPresets');
+      await page.waitForSelector('#libraryDlg:not(.hidden) #clearDefaultPreset');
+      await page.click('#clearDefaultPreset');
+      assert.equal(await page.evaluate(() => BApp.defaultPresetId()), null, 'QA-01 Path A: #clearDefaultPreset must clear default preset without TypeError');
+
+      // Re-enable default via .default-preset button, then delete the active default preset directly (Path B)
+      const pidA = await page.evaluate(() => window.__qaPidA);
+      await page.click(`#libraryDlg [data-preset="${pidA}"] .default-preset`);
+      assert.equal(await page.evaluate(() => BApp.defaultPresetId() === window.__qaPidA), true);
+      await page.click(`#libraryDlg [data-preset="${pidA}"] .delete-preset`);
+      assert.equal(await page.evaluate(() => BApp.defaultPresetId()), null, 'QA-01 Path B: deleting active default preset must clear default key without TypeError');
+      await page.click('#libraryDlg .dlg-x');
+
+      // --- QA-01 Path C: delete currently active custom Marker (App.prefLadder === lid AND blot.ladderId === lid) ---
+      const activeCustomId = await page.evaluate(() => {
+        const lad = ProteinLadders.saveCustom('QA Active Marker 10-180', [180, 100, 55, 25, 10]);
+        BApp.S.blots.forEach(b => BApp.setLadder(b, lad.id));
+        BApp.commit();
+        UI.openStep(4);
+        return lad.id;
+      });
+      assert.equal(await page.evaluate(id => BApp.prefLadder === id && BApp.S.blots[0].ladderId === id, activeCustomId), true);
+      await page.waitForSelector('#secMarker.open #btnCustomMarker');
+      await page.click('#btnCustomMarker');
+      await page.waitForSelector(`#customSavedSection [data-del-custom="${activeCustomId}"]`);
+      await page.click(`#customSavedSection [data-del-custom="${activeCustomId}"]`);
+      const afterCustomDel = await page.evaluate(id => ({
+        exists: !!ProteinLadders.get(id),
+        prefLadder: BApp.prefLadder,
+        storedPref: PrefStorage.getItem('blotfig.ladder'),
+        danglingBlots: BApp.S.blots.filter(b => b.ladderId === id).length
+      }), activeCustomId);
+      assert.deepEqual(afterCustomDel, { exists: false, prefLadder: null, storedPref: null, danglingBlots: 0 });
+      await page.click('#libraryDlg .dlg-x');
+
+      // --- QA-02: Single-column free text box placement with long left protein name ---
+      const singleTarget = await page.evaluate(() => {
+        // Collapse to 1 column first so we test pure single-column viewBox (negative vx from left protein name)
+        BApp.layoutColumns().slice(1).forEach(c => {
+          BApp.rowsInColumn(c.id).slice().forEach(r => BApp.moveToColumn(r, 'main'));
+          BApp.removeColumn(c.id);
+        });
+        BApp.activeColumn = 'main';
+        BApp.S.notes = [];
+        BApp.S.style.nameSide = 'left';
+        BApp.S.style.mwSide = 'right';
+        const r0 = BApp.rowsInColumn('main').find(r => !r.hidden);
+        r0.name = 'Phospho-AKT (Ser473)';
+        BApp.S.step = 5;
+        BApp.commit();
+        UI.openStep(5);
+        const f = UI.lastFig(), rb = f.rowBoxes[0];
+        const svg = document.querySelector('#preview svg'), m = svg.getScreenCTM();
+        const svgX = rb.x0 + 0.10 * (rb.x1 - rb.x0), svgY = rb.y + 0.50 * rb.h;
+        const pt = new DOMPoint(svgX, svgY).matrixTransform(m);
+        return { rowId: rb.id, svgX, svgY, clientX: pt.x, clientY: pt.y };
+      });
+      await page.click('#btnNoteText');
+      await page.mouse.click(singleTarget.clientX, singleTarget.clientY);
+      await page.waitForSelector('#notePopover:not(.hidden) #noteText');
+      await page.fill('#noteText', 'LEFT10%');
+      await page.click('#noteDone');
+      const singlePlaced = await page.evaluate(() => {
+        const a = BApp.S.notes.find(n => n.kind === 'text');
+        const hit = UI.lastFig().noteHits.find(h => h.id === a.id);
+        return { fx: a.fx, hitCenterX: hit.x + hit.w / 2 };
+      });
+      assert(Math.abs(singlePlaced.fx - 0.10) < 0.015, 'single-column free-text fx must be ~0.10, got ' + singlePlaced.fx);
+      assert(Math.abs(singlePlaced.hitCenterX - singleTarget.svgX) <= 1.0,
+        `single-column free-text center (${singlePlaced.hitCenterX}) must match clicked SVG x (${singleTarget.svgX})`);
+
+      // --- QA-02: Dual-column Column 2 free text box placement ---
+      const dualTarget = await page.evaluate(() => {
+        const c2 = BApp.addColumn();
+        const vis = BApp.rowsInColumn('main').filter(r => !r.hidden);
+        const movedRow = vis[vis.length - 1];
+        movedRow.name = 'GAPDH';
+        BApp.moveToColumn(movedRow, c2.id);
+        // Add right-side condition name on Column 1 for QA-04 check as well
+        BApp.columnData('main').conditions = [{ name: 'Treatment', nameSide: 'right', values: ['+', '−', '+'] }];
+        BApp.commit();
+        const f = UI.lastFig(), rb2 = f.rowBoxes.find(r => r.columnId === c2.id);
+        const svg = document.querySelector('#preview svg'), m = svg.getScreenCTM();
+        const svgX = rb2.x0 + 0.15 * (rb2.x1 - rb2.x0), svgY = rb2.y + 0.50 * rb2.h;
+        const pt = new DOMPoint(svgX, svgY).matrixTransform(m);
+        return { col2Id: c2.id, svgX, svgY, clientX: pt.x, clientY: pt.y };
+      });
+      await page.click('#btnNoteText');
+      await page.mouse.click(dualTarget.clientX, dualTarget.clientY);
+      await page.waitForSelector('#notePopover:not(.hidden) #noteText');
+      await page.fill('#noteText', 'COL2_15%');
+      await page.click('#noteDone');
+      const dualPlaced = await page.evaluate(col2Id => {
+        const a = BApp.S.notes.filter(n => n.kind === 'text').at(-1);
+        const hit = UI.lastFig().noteHits.find(h => h.id === a.id);
+        return { col: a.column, fx: a.fx, hitCenterX: hit.x + hit.w / 2, expectedCol: col2Id };
+      }, dualTarget.col2Id);
+      assert.equal(dualPlaced.col, dualPlaced.expectedCol);
+      assert(Math.abs(dualPlaced.fx - 0.15) < 0.015, 'dual-column col 2 free-text fx must be ~0.15, got ' + dualPlaced.fx);
+      assert(Math.abs(dualPlaced.hitCenterX - dualTarget.svgX) <= 1.0,
+        `dual-column col 2 free-text center (${dualPlaced.hitCenterX}) must match clicked SVG x (${dualTarget.svgX})`);
+
+      // --- QA-04: 1280x800 narrow 2-column with right condition name -> zero overlap between .row-menu and .rowtag ---
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const checkTagMenuCollision = () => page.evaluate(() => {
+        const tags = [...document.querySelectorAll('#preview .prev-ov .rowtag')].map(e => ({ row: e.dataset.row, r: e.getBoundingClientRect() }));
+        const menus = [...document.querySelectorAll('#preview .prev-ov .row-menu')].map(e => ({ row: e.dataset.row, r: e.getBoundingClientRect() }));
+        const collisions = [];
+        for (const m of menus) {
+          for (const t of tags) {
+            const ox = Math.min(m.r.right, t.r.right) - Math.max(m.r.left, t.r.left);
+            const oy = Math.min(m.r.bottom, t.r.bottom) - Math.max(m.r.top, t.r.top);
+            if (ox > 0.5 && oy > 0.5) collisions.push(`${m.row}:${t.row}(${ox.toFixed(1)}x${oy.toFixed(1)})`);
+          }
+        }
+        return { tags: tags.length, menus: menus.length, collisions };
+      });
+      const narrowCheck1 = await checkTagMenuCollision();
+      assert(narrowCheck1.tags >= 2 && narrowCheck1.menus >= 2);
+      assert.deepEqual(narrowCheck1.collisions, [], 'QA-04: .row-menu and .rowtag must not overlap in 1280px 2-column figure');
+
+      // Also check ultra-tight seam when Column 1 has right-side Marker ticks at 1280x800
+      await page.evaluate(() => {
+        const r0 = BApp.rowsInColumn('main')[0], b0 = BApp.blot(r0.blot), pc0 = BApp.pieceOf(r0, r0.segs[0]);
+        BApp.setLadder(b0, ProteinLadders.ordered()[0].id);
+        pc0.marks = [{ id: 'mk_qa1', k: 55, v: r0.segs[0].vc - 4 }, { id: 'mk_qa2', k: 40, v: r0.segs[0].vc + 4 }];
+        BApp.commit();
+      });
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const narrowCheck2 = await checkTagMenuCollision();
+      assert.deepEqual(narrowCheck2.collisions, [], 'QA-04: .row-menu and .rowtag must not overlap even with right-side kDa labels on Col 1');
+
+      // --- QA-03: Empty/start state hides #angleSlider, #angleNumber and ° unit ---
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const emptyToolbar = await page.evaluate(() => {
+        BApp.resetSession();
+        const sl = document.getElementById('angleSlider'), nm = document.getElementById('angleNumber');
+        const unit = nm.nextElementSibling;
+        return {
+          hasS: !!BApp.S,
+          sliderHidden: sl.classList.contains('hidden'),
+          numberHidden: nm.classList.contains('hidden'),
+          unitHidden: unit ? unit.classList.contains('hidden') : true
+        };
+      });
+      assert.deepEqual(emptyToolbar, { hasS: false, sliderHidden: true, numberHidden: true, unitHidden: true });
     });
 
     assert.equal(pageErrors.length, 0, 'unexpected page errors: ' + pageErrors.join(' | '));

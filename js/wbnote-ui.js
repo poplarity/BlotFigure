@@ -76,11 +76,21 @@
   bar.onmousedown=e=>e.preventDefault();bar.onclick=e=>{const b=e.target.closest('[data-note-format]');if(!b||composing)return;const start=input.selectionStart,end=input.selectionEnd,n={name:obj[key]||'',nameRuns:obj[key+'Runs']};NT.write(n,NT.format(NT.runs(n),start,end,b.dataset.noteFormat));obj[key]=n.name;if(n.nameRuns)obj[key+'Runs']=n.nameRuns;else delete obj[key+'Runs'];input.value=n.name;A.commit();input.focus();input.setSelectionRange(start,end);};
  }
  function columnPoint(p){
-  const f=fig(),cols=f?.columnBoxes||[],col=cols.find(c=>p.x>=c.x0&&p.x<=c.x1)||cols.find(c=>c.id===A.activeColumn)||cols[0];
-  const rbs=(f?.rowBoxes||[]).filter(r=>!col||r.columnId===col.id);
-  const rb=rbs.find(r=>p.y>=r.y&&p.y<=r.y+r.h);
-  const cid=col?.id||A.activeColumn||'main',w=Math.max(1,f?.figW||100),x0=col?0:0;
-  const fx=cl((p.x-(col?col.x0:0))/Math.max(1,(col?col.x1-col.x0:w)),0,1);
+  const f=fig(),cols=f?.columnBoxes||[],allRbs=f?.rowBoxes||[];
+  const directRb=allRbs.find(r=>p.x>=r.x0&&p.x<=r.x1&&p.y>=r.y&&p.y<=r.y+r.h);
+  let col=directRb?cols.find(c=>c.id===directRb.columnId):cols.find(c=>p.x>=c.x0&&p.x<=c.x1);
+  if(!col&&cols.length){
+   let best=Infinity;
+   for(const c of cols){const d=p.x<c.x0?c.x0-p.x:p.x>c.x1?p.x-c.x1:0;if(d<best){best=d;col=c;}}
+  }
+  if(!col)col=cols.find(c=>c.id===A.activeColumn)||cols[0];
+  const cid=directRb?.columnId||col?.id||A.activeColumn||'main';
+  const rbs=allRbs.filter(r=>r.columnId===cid);
+  const rb=directRb||rbs.find(r=>p.y>=r.y&&p.y<=r.y+r.h);
+  const refRb=rb||rbs[0];
+  const bandX0=refRb?refRb.x0:(col?col.x0:0);
+  const bandW=Math.max(1,refRb?(refRb.x1-refRb.x0):(col?col.x1-col.x0:(f?.figW||100)));
+  const fx=cl((p.x-bandX0)/bandW,0,1);
   if(rb)return{row:rb.id,column:cid,fx,fy:cl((p.y-rb.y)/Math.max(1,rb.h),0,1)};
   const minY=rbs.length?Math.min(...rbs.map(r=>r.y)):0,maxY=rbs.length?Math.max(...rbs.map(r=>r.y+r.h)):Math.max(1,f?.h||40);
   return{row:null,column:cid,fx,fy:cl((p.y-minY)/Math.max(1,maxY-minY),0,1)};

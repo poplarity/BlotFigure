@@ -22,6 +22,7 @@ export async function startupChecks(browser, base, root) {
       if (mode === 'quota') await ctx.addInitScript(() => {
         localStorage.setItem('blotfig.lang', 'en');
         Storage.prototype.setItem = () => { throw new DOMException('Storage is full', 'QuotaExceededError'); };
+        Storage.prototype.removeItem = () => { throw new DOMException('Storage is full', 'QuotaExceededError'); };
       });
       const page = await ctx.newPage(), errors = [], requests = [];
       page.on('pageerror', e => errors.push(e.message));
@@ -33,6 +34,7 @@ export async function startupChecks(browser, base, root) {
       await page.goto(url);
       assert.equal(await page.evaluate(() => !!(window.BApp && window.UI && window.View && window.I18N && window.BRender)), true, 'all modules start');
       assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.topbar')).display), 'flex', 'stylesheet applies');
+      assert.equal(await page.evaluate(() => document.getElementById('angleSlider').classList.contains('hidden') && document.getElementById('angleNumber').classList.contains('hidden')), true, 'angle slider and number stay hidden on start screen');
       assert.equal(await page.evaluate(() => I18N.lang), 'en', 'English for an English browser');
       await page.locator('#btnLang').click();
       assert.equal(await page.evaluate(() => I18N.lang), 'zh');
@@ -47,7 +49,11 @@ export async function startupChecks(browser, base, root) {
         assert.equal(await page.locator('#sections .storage-note').isVisible(), true, 'the storage note shows');
         const r = await page.evaluate(async () => {
           PrefStorage.setItem('blotfig.preflight', '0');
-          const prefsWork = PrefStorage.getItem('blotfig.preflight') === '0';
+          const prefsSet = PrefStorage.getItem('blotfig.preflight') === '0';
+          PrefStorage.removeItem('blotfig.preflight');
+          const prefsRemoved = PrefStorage.getItem('blotfig.preflight') === null;
+          PrefStorage.setItem('blotfig.preflight', '0');
+          const prefsWork = prefsSet && prefsRemoved && PrefStorage.getItem('blotfig.preflight') === '0';
           BApp.makeBoxes(); BApp.S.step = 5; BApp.commit();
           const row = BApp.S.rows.find(r => !r.hidden); row.name = 'Edited offline'; BApp.commit();
           const blob = await BApp.saveProject();
