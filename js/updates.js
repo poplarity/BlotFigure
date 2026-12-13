@@ -30,7 +30,7 @@
   }
   function close(){
     dialog.classList.add('hidden');
-    const target=opener?.isConnected&&opener.getClientRects().length?opener:$('btnFile');target?.focus({preventScroll:true});
+    const target=opener?.isConnected&&opener.getClientRects().length?opener:$('btnHelp');target?.focus({preventScroll:true});
   }
   function renderDialog(){
     dialog.innerHTML=`<div class="dlg-body updates-body" role="dialog" aria-modal="true" aria-labelledby="updatesTitle"><div class="updates-head"><div><h3 id="updatesTitle">${L('更新日志','Release history')}</h3><p id="updatesCurrent">${L('当前运行版本','Running version')} <b>v${esc(A.VERSION)}</b></p></div><button class="updates-close" id="updatesClose" aria-label="${L('关闭','Close')}">×</button></div><div class="updates-history" id="updatesHistory" tabindex="0">${releases.map(r=>`<article class="release-entry${r.version===A.VERSION?' current':''}" data-version="${esc(r.version)}"><h4>${esc(label(r))}${r.version===A.VERSION?`<span class="release-current">${L('当前版本','Current')}</span>`:''}</h4><time datetime="${r.date}">${r.date}</time><ul>${bullets(r).map(t=>'<li>'+esc(t)+'</li>').join('')}</ul></article>`).join('')}</div><div class="updates-footer"><span>${L('简要记录每一版的主要变化','Brief highlights from each version')}</span><a href="https://github.com/poplarity/BlotFigure/blob/${A.VERSION.includes('-')?'dev':'main'}/CHANGELOG.md" target="_blank" rel="noopener noreferrer">${L('完整更新日志 ↗','Full changelog ↗')}</a></div></div>`;
@@ -48,7 +48,7 @@
     }
   });
   card.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.isComposing){e.stopPropagation();hideNotice();}});
-  for(const id of ['btnUpdates','btnUpdatesStart','btnHelpUpdates'])$(id).onclick=()=>open($(id));
+  for(const id of ['btnUpdatesStart','btnHelpUpdates']){const el=$(id);if(el)el.onclick=()=>open(el);}
   document.querySelectorAll('[data-app-version]').forEach(el=>{el.textContent='v'+A.VERSION;});
   G.I18N.onChange(()=>{
     if(!card.classList.contains('hidden'))renderNotice();

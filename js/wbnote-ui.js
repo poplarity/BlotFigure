@@ -1,8 +1,13 @@
 /* Desktop annotations on the composed figure. Protein-box editing remains in wbview/wbui. */
 (function(G){
  'use strict';const A=G.BApp,N=G.WBNotes,FT=G.FigureText,NT=G.NameText,L=G.L,$=id=>document.getElementById(id),prev=$('preview');
- const button=(id,zh,en)=>{const b=document.createElement('button');b.id=id;b.className='tool';b.dataset.en=en;b.textContent=L(zh,en);$('btnAddBracket').parentElement.append(b);return b;};
- const boxButton=button('btnNoteBox','区域注释框 / 放大','Region annotation / inset'),textButton=button('btnNoteText','自由文本框','Free text box'),labelButton=button('btnSideText','侧边文字','Side text');
+ const ICONS={
+  btnNoteBox:'<svg class="ti-svg" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="8.5" height="8.5" rx="1.5" stroke-dasharray="2.2 1.8"/><path d="M10.5 10.5 13.8 13.8"/></svg>',
+  btnNoteText:'<svg class="ti-svg" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3.5 3.5h9M8 3.5v9M5.8 12.5h4.4"/></svg>',
+  btnSideText:'<svg class="ti-svg" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3.5 2.5v11M6.5 5.5h6M6.5 8.5h4.5M6.5 11.5h5.5"/></svg>'
+ };
+ const button=(id,zh,en)=>{const b=document.createElement('button');b.id=id;b.type='button';b.className='tool';b.innerHTML=`${ICONS[id]||''}<span class="tool-lbl">${L(zh,en)}</span>`;$('btnAddBracket').parentElement.append(b);return b;};
+ const boxButton=button('btnNoteBox','放大 / 区域框','Region / inset'),textButton=button('btnNoteText','自由文本框','Free text box'),labelButton=button('btnSideText','侧边文字','Side text');
  const hint=document.createElement('p');hint.id='noteHint';hint.className='hint hidden';boxButton.parentElement.after(hint);
  const pop=document.createElement('div');pop.id='notePopover';pop.className='popover note-popover hidden';document.body.append(pop);
  let tool=null,drag=null,selected=null,ignoreClick=false;
@@ -110,6 +115,6 @@
  document.addEventListener('keydown',e=>{if(e.isComposing||document.body.classList.contains('quant-mode'))return;if(e.key==='Escape'&&(drag||tool||!pop.classList.contains('hidden'))){cancel();close();e.stopImmediatePropagation();e.preventDefault();}else if(['Backspace','Delete'].includes(e.key)&&selected&&!e.target.closest('input,textarea,select,[contenteditable=true]')){remove();e.preventDefault();e.stopImmediatePropagation();}},true);
  window.addEventListener('blur',()=>{if(drag)cancel();});window.addEventListener('resize',()=>{if(!pop.classList.contains('hidden'))place(pop.offsetLeft,pop.offsetTop);});
  const swap=A.onSwap;A.onSwap=()=>{drag=null;selected=null;mode(null);close();swap?.();};
- G.I18N.onChange(()=>{close();boxButton.textContent=L('区域注释框 / 放大','Region annotation / inset');textButton.textContent=L('自由文本框','Free text box');labelButton.textContent=L('侧边文字','Side text');hint.textContent=hintText();});
+ G.I18N.onChange(()=>{close();boxButton.querySelector('.tool-lbl').textContent=L('放大 / 区域框','Region / inset');textButton.querySelector('.tool-lbl').textContent=L('自由文本框','Free text box');labelButton.querySelector('.tool-lbl').textContent=L('侧边文字','Side text');hint.textContent=hintText();});
  G.NoteUI={open,formats,cancel,suspend:()=>{cancel();selected=null;close();}};
 })(window);

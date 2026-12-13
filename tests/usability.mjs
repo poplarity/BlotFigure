@@ -52,7 +52,7 @@ export async function usabilityChecks(browser,base){
         const f=BRender.build(true),d=new DOMParser().parseFromString(f.svg,'image/svg+xml'),labels=[...d.querySelectorAll('[data-edit=marker] text')];
         BApp.commit();return labels.length>=2&&labels.every(t=>+t.getAttribute('font-size')===6)&&new Set(labels.map(t=>t.getAttribute('x'))).size===1&&!r.markerPt&&f.overlaps.some(x=>/Marker/i.test(x));
       }));
-      await page.locator('.row-menu').first().click();assert.equal(await page.locator('#regionMarkerPt').count(),0);await page.fill('#globalMarkerPt','5');await page.locator('#globalMarkerPt').press('Tab');await page.click('#markerDisplayDone');
+      await page.locator('.row-menu').first().click();assert.equal(await page.locator('#regionMarkerPt').count(),0);assert.equal(await page.locator('#globalMarkerPt').count(),0);await page.click('#openGlobalMarkerFont');await page.fill('#markerPt','5');await page.locator('#markerPt').press('Tab');await page.click('#figureFontButton');
       assert.equal(await page.evaluate(()=>BApp.S.style.markerPt),5);
     });
     await check('custom marker accepts pasted sizes, CSV files and survives portable project saving',async()=>{

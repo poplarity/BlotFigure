@@ -276,6 +276,7 @@ export async function conditionLayoutChecks(browser, base) {
           { name: 'UI right default', nameSide: 'right', values: BApp.S.lanes.map(() => '−') }
         ];
         BApp.commit(); UI.openStep(5);
+        document.getElementById('condLayoutFold').open = true;
         window.conditionUIValues = JSON.stringify(BApp.S.conditions.map(condition => condition.values));
         window.conditionUICrops = JSON.stringify(BApp.S.rows);
       });
@@ -316,7 +317,7 @@ export async function conditionLayoutChecks(browser, base) {
         row.id = 'condition-ui-row'; row.column = column.id; BApp.S.rows.push(row);
         column.lanes = JSON.parse(JSON.stringify(BApp.S.lanes)); column.range = [...BApp.S.range];
         column.conditions = [{ name: 'Second condition', values: column.lanes.map(() => '−') }];
-        BApp.commit(); UI.openStep(5); return column.id;
+        BApp.commit(); UI.openStep(5); document.getElementById('condLayoutFold').open = true; return column.id;
       });
       await page.locator('[data-cond-side="0"]').waitFor({ state: 'visible', timeout: 10000 });
       await page.locator('[data-cond-side="0"]').selectOption('right');

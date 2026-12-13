@@ -31,12 +31,13 @@ export async function laneCountChecks(browser,base){
       assert(await page.evaluate(()=>{const b=BApp.S.blots[0],p=b.pieces[0],roles=p.roles.slice();p.roles[1]='ladder';const slots=BApp.pieceSlots(p);p.roles=roles;return slots.length===roles.length&&slots.every(s=>s.role==='sample');}));
     });
     await check('single-box count is an independent override, retained during resizing and re-detection',async()=>{
-      await page.evaluate(()=>{const r=BApp.S.rows[0];BApp.selRow=r.id;BApp.emit('select');});
+      await page.evaluate(()=>{const r=BApp.S.rows[0];BApp.selRow=r.id;BApp.emit('select');document.querySelector('.row-box-adv').open=true;});
       await page.locator('.bt-even input').first().fill('6');await page.locator('.bt-even input').first().press('Tab');
       assert(await page.evaluate(()=>{const r=BApp.S.rows[0],s=r.segs[0];BApp.setBox(r,s,s.x0-10,s.x1+10,JSON.parse(JSON.stringify(s)));BApp.redetectBox(r,s);BApp.commit();return s.lanes.length===6&&s.laneCount===6&&BApp.S.defaultLaneCount===9&&BApp.S.rows.slice(1).every(r=>r.segs[0].lanes.length===9);}));
     });
     await check('changing default does not modify existing crops; explicit batch count retains image settings',async()=>{
       const before=await page.evaluate(()=>JSON.stringify(BApp.S.rows));
+      await page.evaluate(()=>{document.getElementById('batchLaneDetails').open=true;});
       await page.fill('#defaultLanesNew','8');await page.locator('#defaultLanesNew').press('Tab');assert.equal(await page.evaluate(()=>JSON.stringify(BApp.S.rows)),before);
       const settings=await page.evaluate(()=>JSON.stringify(BApp.S.rows.map(r=>[r.id,r.img,r.lv,r.above,r.below,r.segs.map(s=>[s.piece,s.x0,s.x1,s.vc,s.rot])])));
       await page.click('#applyDefaultLanes');
@@ -71,7 +72,7 @@ export async function laneCountChecks(browser,base){
       }));
     });
     await check('typing a default immediately enables the batch action without an extra confirmation keystroke',async()=>{
-      await page.evaluate(()=>{BApp.setDefaultLaneCount(null);BApp.commit();UI.openStep(3);});
+      await page.evaluate(()=>{BApp.setDefaultLaneCount(null);BApp.commit();UI.openStep(3);document.getElementById('batchLaneDetails').open=true;});
       assert(await page.locator('#applyDefaultLanes').isDisabled());await page.fill('#defaultLanesNew','7');
       await page.evaluate(()=>new Promise(resolve=>{BApp.refresh();requestAnimationFrame(()=>requestAnimationFrame(resolve));}));assert.equal(await page.inputValue('#defaultLanesNew'),'7');
       // Let Playwright scroll and wait for the actual button, rather than clicking stale

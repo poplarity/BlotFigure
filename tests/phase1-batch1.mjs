@@ -448,7 +448,7 @@ export async function batch1Checks(browser, base) {
           value: { writeText: async text => { if (text.startsWith('Band intensities')) copiedMethods = text; else copiedTsv = text; } }
         });
         try {
-          document.getElementById('qCopy').click();
+          document.getElementById('qCopyTop').click();
           await new Promise(r => setTimeout(r, 20));
           document.getElementById('qCsv').click();
           document.getElementById('qJson').click();
@@ -799,6 +799,7 @@ export async function batch1Checks(browser, base) {
       assert.equal(postHoc.assignedSide, 2, JSON.stringify(postHoc));
 
       // Use Step 3 UI button [data-act="splitcols"] -> popover -> split at lane 6!
+      await page.evaluate(() => { const d = document.querySelector('#rowList .row-box-adv'); if (d) d.open = true; });
       await page.click('#rowList .row-item.sel [data-act="splitcols"], #rowList [data-act="splitcols"]');
       await page.fill('#splitRowLanesInput', '6');
       await page.click('#splitRowApply');

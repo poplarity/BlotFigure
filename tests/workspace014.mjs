@@ -46,6 +46,7 @@ export async function workspaceChecks(browser,base,root,engine){
    const info=await page.evaluate(()=>{const a=BApp.S.rows[0],b=BApp.S.rows[1],cv=document.getElementById('editor').getBoundingClientRect();return{keep:JSON.stringify(a.segs[1]),row:a.id,pts:[a,b].map(r=>{const h=View.probe(r,r.segs[0]).handles;return{x:cv.left+(h.nw[0]+h.se[0])/2,y:cv.top+(h.nw[1]+h.se[1])/2};})};});
    await page.keyboard.down('Control');for(const p of info.pts)await page.mouse.click(p.x,p.y);await page.keyboard.up('Control');assert.equal(await page.evaluate(()=>BApp.boxSelection().length),2);
    await page.locator('#editorBox').dispatchEvent('keydown',{key:'Backspace',isComposing:true,keyCode:229});assert.equal(await page.evaluate(()=>BApp.S.rows.length),5);
+   await page.evaluate(()=>{document.getElementById('batchLaneDetails').open=true;});
    await page.locator('#defaultLanesNew').fill('12');await page.locator('#defaultLanesNew').press('Backspace');assert.equal(await page.evaluate(()=>BApp.S.rows.length),5);
    await page.locator('#editorBox').focus();await page.keyboard.press('Delete');assert.equal(await page.evaluate(id=>BApp.row(id).segs.length,info.row),1);assert.equal(await page.evaluate(id=>JSON.stringify(BApp.row(id).segs[0]),info.row),info.keep);
    await page.keyboard.press('Control+z');

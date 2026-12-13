@@ -65,7 +65,7 @@ export async function workflowChecks(browser, base) {
       }); assert(r.split && r.restored && r.complete, JSON.stringify(r));
     });
     await check('lane count applies without a second button', async () => {
-      await page.evaluate(() => { BApp.selRow = BApp.S.rows[0].id; BApp.emit('select'); });
+      await page.evaluate(() => { BApp.selRow = BApp.S.rows[0].id; BApp.emit('select'); document.querySelector('.row-box-adv').open = true; });
       const input = page.locator('.bt-even input').first();
       await input.fill('6'); await input.press('Tab');
       assert.equal(await page.evaluate(() => BApp.curSeg(BApp.row(BApp.selRow)).lanes.length), 6);

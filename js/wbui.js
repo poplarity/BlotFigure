@@ -28,11 +28,32 @@
   const dismissed = new Set();
   function showWarnings(list) {
     const box = $('warnings'); box.innerHTML = '';
-    [...new Set(list)].filter(w => !dismissed.has(w)).slice(0, 4).forEach(w => {
+    // Routine pre-export advisories ("no ladder marked yet", "no marked loading control") belong in the
+    // quiet status footer and export pre-flight dialog, never as floating yellow walls over the figure.
+    const quietAdvisory = w => /还没(有)?标\s*Marker|has no ladder marked yet|has no marked marker|未标记内参|no marked loading control/i.test(w);
+    [...new Set(list)].filter(w => !dismissed.has(w) && !quietAdvisory(w)).slice(0, 2).forEach(w => {
       const d = document.createElement('div'); d.innerHTML = `<span>⚠ ${esc(w)}</span>`;
       const x = document.createElement('button'); x.textContent = '×'; x.title = L('不再提示', 'Dismiss'); x.onclick = () => { dismissed.add(w); d.remove(); };
       d.appendChild(x); box.appendChild(d);
     });
+  }
+  function updateFigStatusFoot() {
+    const foot = $('figStatusFoot'), sum = $('figFootSummary');
+    if (!foot || !sum) return;
+    const st = S(), vis = st ? st.rows.filter(r => !r.hidden) : [];
+    const show = !!(st && vis.length && !inQuant() && App.curStep !== 1);
+    foot.classList.toggle('hidden', !show);
+    if (!show) return;
+    const cols = App.layoutColumns().filter(c => App.rowsInColumn(c.id).some(r => !r.hidden));
+    const laneDesc = cols.length > 1
+      ? L(`${cols.length} 列排版（${cols.map(c => App.figLanes(c.id).length + '道').join(' + ')}）`, `${cols.length} columns (${cols.map(c => App.figLanes(c.id).length).join(' + ')} lanes)`)
+      : L(`${App.figLanes().length} 道`, `${pl(App.figLanes().length, 'lane')}`);
+    const eff = Math.round(App.effectiveDpi());
+    const dpiPart = isFinite(eff) ? ` · ${L('有效分辨率', 'Effective')} ${eff} dpi` : '';
+    const mkPart = !st.style.showMW ? '' : unmarked().length
+      ? ` · ${L('Marker 待第 4 步标定', 'Marker pending (step 4)')}`
+      : ` · ${L('Marker 已标定', 'Marker ready')}`;
+    sum.textContent = `${L(`${vis.length} 行蛋白`, `${pl(vis.length, 'protein row')}`)} · ${laneDesc}${dpiPart}${mkPart}`;
   }
 
   /* ---------- modes ---------- */
@@ -247,26 +268,26 @@
   /* ---------- style files, resets (as GelFigure's file menu) ---------- */
   $('btnSaveTpl').onclick = () => {
     $('fileMenu').classList.add('hidden');
-    if (!S() || !S().rows.length) { toast(L('先做出一张图，再保存它的样式', 'Make a figure first, then save its style')); return; }
+    if (!S() || !S().rows.length) { toast(L('先做出一张图，再保存整图模板', 'Make a figure first, then save its template')); return; }
     G.Export.download(new Blob([JSON.stringify(App.template(), null, 2)], { type: 'application/json' }), 'blot_style.json');
-    toast(L('已保存样式：下一张同类的图"文件 → 载入样式"一键套用', 'Saved style. Use it on the next figure of the series with File → Apply style.'), 3600);
+    toast(L('已保存整图模板：同系列实验在「文件 → 套用整图模板」一键复用', 'Saved figure template. Reuse it via File → Apply figure template.'), 3600);
   };
   $('tplInput').addEventListener('change', async e => {
     const f = e.target.files[0]; e.target.value = ''; $('fileMenu').classList.add('hidden');
     if (!f) return;
-    if (!S() || !S().rows.length) { toast(L('先做到第 3 步（有了蛋白框），再套用样式', 'Get to step 3 (protein boxes) first, then apply a style')); return; }
+    if (!S() || !S().rows.length) { toast(L('先做到第 3 步（有了蛋白框），再套用整图模板', 'Get to step 3 (protein boxes) first, then apply a template')); return; }
     try {
       const t = JSON.parse(await f.text());
-      if (!t || !t.blotfigTemplate) throw new Error(L('不是 BlotFigure 样式文件', 'Not a BlotFigure style file'));
+      if (!t || !t.blotfigTemplate) throw new Error(L('不是 BlotFigure 整图模板文件', 'Not a BlotFigure template file'));
       const fl = App.figLanes().length, vis = S().rows.filter(r => !r.hidden).length;
       const tl = (t.lanes || []).length, tp = (t.proteins || []).length;
       if (tl !== fl || tp !== vis) {
-        if (!confirm(L(`样式里有 ${tl} 条泳道、${tp} 个蛋白，这张图是 ${fl} 条泳道、${vis} 个蛋白。\n会从第一条泳道、第一行起按顺序对应，多出来的忽略。继续？`,
-          `The style has ${pl(tl, 'lane')} and ${pl(tp, 'protein')}; this figure has ${pl(fl, 'lane')} and ${pl(vis, 'protein')}.\nThey are matched in order from the first lane and the first row; any extra are ignored. Continue?`))) return;
+        if (!confirm(L(`模板里有 ${tl} 条泳道、${tp} 个蛋白，这张图是 ${fl} 条泳道、${vis} 个蛋白。\n会从第一条泳道、第一行起按顺序对应，多出来的忽略。继续？`,
+          `The template has ${pl(tl, 'lane')} and ${pl(tp, 'protein')}; this figure has ${pl(fl, 'lane')} and ${pl(vis, 'protein')}.\nThey are matched in order from the first lane and the first row; any extra are ignored. Continue?`))) return;
       }
       App.applyTemplate(t); App.commit();
-      toast(L('样式已套用（Ctrl+Z 可撤销）', 'Style applied (Ctrl+Z to undo)'));
-    } catch (err) { alert(L('样式载入失败：', 'Could not apply the style: ') + err.message); }
+      toast(L('整图模板已套用（Ctrl+Z 可撤销）', 'Figure template applied (Ctrl+Z to undo)'));
+    } catch (err) { alert(L('模板载入失败：', 'Could not apply the template: ') + err.message); }
   });
   $('btnResetAll').onclick = () => {
     $('fileMenu').classList.add('hidden');
@@ -446,6 +467,7 @@
     qLastSignature = signature;
     updatePreview();                 // the stage got wider: the figure has to be re-fitted, not just re-marked
     qRender();
+    renderSteps();
     updateCoach();
   }
   function qClose() {
@@ -459,6 +481,7 @@
     qState.lane = null;
     prev.querySelectorAll('.q-ov').forEach(n => n.remove());
     updatePreview();
+    renderSteps();
     updateCoach();
   }
   // a change lands in the table on the next frame, so a burst of edits recomputes once
@@ -822,7 +845,7 @@
       const tip = qLaneWarnTip(x, idx, !showNorm, b.settings.includeSaturatedInStats);
       return `<p class="qd-line ${isSat ? 'qd-sat' : 'qd-weak'}">${isSat ? '⚠ ' : '· '}${L(`第 ${idx + 1} 道`, `Lane ${idx + 1}`)}${L('：', ': ')}${esc(tip)}</p>`;
     }).join('');
-    host.innerHTML = `<div class="qd-h"><b>${esc(qNm(x.row))}</b><span class="qd-sub">${esc(x.blot ? App.blotNameEn(x.blot) : '')}${x.rec ? ' · ' + esc(App.expoLabel(x.rec)) : ''}</span></div>`
+    host.innerHTML = `<div class="qd-h"><b>${esc(qNm(x.row))}</b><span class="qd-sub">${esc(x.blot ? App.blotName(x.blot) : '')}${x.rec ? ' · ' + esc(App.expoLabel(x.rec)) : ''}</span></div>`
       + `<p class="qd-sub">${showNorm ? esc(`${qName(x.row)} / ${qDenomLabel(b, x)}`) + (x.reference ? ' · ' + esc(L('相对对照组均值：', 'relative to reference-group mean: ') + (x.reference.group || L('无效对照组', 'invalid reference'))) : '') : L('原始信号（已扣背景）', 'Raw signal (background-subtracted)')}</p>`
       + (x.isControl ? `<p class="hint">${L('统一内参：这里显示实际分母，不是除以自身后的 1。', 'Figure loading control: these are the actual denominators, not self-normalised ones.')}</p>` : '')
       + `<p class="hint">${x.roi.mode === 'fixed' ? L('固定定量框', 'Fixed quantification ROI') + ` · ${x.roi.width} × ${x.roi.height} px` : L('高级：自适应峰宽', 'Advanced: adaptive peak width')}${x.roi.reviewed ? L(' · 已确认当前来源', ' · current source reviewed') : L(' · 初始建议或来源已变，请核对', ' · suggested or source changed; review required')}</p><button class="btn sm" id="qEditRoi">${L('调整定量框…', 'Adjust quantification ROIs…')}</button>`
@@ -991,6 +1014,7 @@
   $('qBack').onclick = qClose;
   $('btnQuant').onclick = () => qOpen();
   $('btnQuantOpen').onclick = () => qOpen();
+  if ($('btnFootQuant')) $('btnFootQuant').onclick = () => qOpen();
   $('qMethodBox').addEventListener('change', e => {
     const v = e.target && e.target.value;
     if (v) { App.setQuant({ method: v }); qRender(); }
@@ -1057,7 +1081,6 @@
   };
   $('qChartBox').addEventListener('click', qChoosePoint);
   $('qChartBox').addEventListener('keydown', qChoosePoint);
-  $('qCopy').onclick = qCopyTable;
   $('qCopyTop').onclick = qCopyTable;
   $('qSetBtn').onclick = () => document.body.classList.toggle('q-set-open');
   // a drawer that covers the button that opened it needs a way back: a click anywhere outside it (or Esc)
@@ -1899,7 +1922,7 @@
   function renderNames() {
     const st = S(), vis = App.rowsInColumn(App.activeColumn).filter(r => !r.hidden);
     const named = vis.filter(r => r.name).length, fl = App.figLanes(), ln = fl.filter(j => st.lanes[j - 1].name).length;
-    $('stLanes').textContent = L(`蛋白名 ${named}/${vis.length} · 泳道名 ${ln}/${fl.length}`, `Proteins ${named}/${vis.length} · lanes ${ln}/${fl.length}`);
+    $('stLanes').textContent = L(`蛋白 ${named}/${vis.length} · 泳道 ${ln}/${fl.length}`, `${named}/${vis.length} · ${ln}/${fl.length}`);
     $('sum5').innerHTML = L(`蛋白名 <b>${named}/${vis.length}</b> · 泳道名 <b>${ln}/${fl.length}</b>`, `Protein names <b>${named}/${vis.length}</b> · lane names <b>${ln}/${fl.length}</b>`);
   }
   /* the selected row, opened: its exposures (weakest to strongest; ★ = recommended, red pixels = clipped) and
@@ -1935,10 +1958,7 @@
     }).join('');
     wrap.innerHTML = `${segLine}${cutInfo}
       ${ex.length ? `<div class="rd-title">${L('曝光', 'Exposure')}<span>${why}</span>${row.img !== best ? `<button class="link" data-act="usebest">${L('改用推荐', 'Use recommended')}</button>` : ''}</div><div class="tiles"></div>` : ''}
-      <div class="rd-title">${L('泳道', 'Lanes')}<button class="link" data-act="zoom" title="${L('中间的膜图放大到这一行的框', "Zoom the membrane view to this row's boxes")}">${L('在膜上放大', 'Zoom on membrane')}</button></div>
-      <p class="hint">${L('泳道间距全局等距锁定；选中蛋白框后也可直接在中间原图的悬浮条上改泳道数、倾角、拆列或统一框高。', 'Uniform lane spacing is locked; when a box is selected you can also adjust lane count, tilt, column split or crop height directly on the image floating bar.')}</p>
-      <details class="adv"><summary>${L('更多编辑技巧', 'More editing tips')}</summary><p class="hint">${L('拖首尾竖线缩放整排等距泳道，拖中间竖线整体平移；点泳道数字切换样本 / Marker / 不用。拖框边缘保留完整条带；拖 ↻ 旋转；上方亮度只调所选行。', 'Drag end lines to scale the uniform lane grid, or drag a middle line to shift the whole grid; click a lane number to toggle sample / Marker / unused. Resize the box to include whole bands; drag ↻ to rotate; levels above adjust the selected row.')}</p></details>${boxes}`;
-    wrap.querySelector('[data-act="zoom"]').onclick = () => { App.viewBlot = row.blot; App.viewImg = row.img; App.emit('select'); G.View.fitRow(row); };
+      <details class="adv row-box-adv"${clash ? ' open' : ''}><summary>${L('框内泳道与倾角（也可在原图悬浮条调）', 'Box lanes & tilt (also on image bar)')}</summary>${boxes}</details>`;
     wrap.querySelectorAll('[data-restore-cut]').forEach(btn => btn.onclick = done(() => {
       if (!App.restoreContinuous(row, btn.dataset.restoreCut)) toast(L('这些框的位置或角度已分开，请撤销移动后再恢复连续框。', 'These boxes have moved apart or rotated. Undo those changes before restoring a continuous box.'));
     }));
@@ -2110,7 +2130,7 @@
         + `<button type="button" class="bf-btn" id="bfLevel" title="${esc(L('按框内条带自动水平摆正', 'Level box horizontally by its bands'))}">${L('摆正', 'Level')}</button></span>`
         + `<span class="bf-group" title="${esc(L('调整本框对应成图的第几道', 'Shift figure column alignment for this box'))}">`
         + `<button type="button" class="bf-step" data-bf-shift="-1"${sg.c0 <= 1 ? ' disabled' : ''}>‹</button>`
-        + `<span class="bf-cols">${L(`第 ${colsText} 道`, `Col ${colsText}`)}</span>`
+        + `<span class="bf-cols">${L(`${colsText} 道`, `Col ${colsText}`)}</span>`
         + `<button type="button" class="bf-step" data-bf-shift="1">›</button></span>`
         + `<button type="button" class="bf-btn bf-accent" id="bfUnifyH" title="${esc(L('统一蛋白框裁切高度（不拉伸像素）', 'Unify crop height without stretching pixels'))}">${L('统一高', 'Unify H')}</button>`
         + (row.segs.length === 1 && sg.lanes.length >= 3
@@ -2242,20 +2262,6 @@
   });
   $('rangeA').addEventListener('change', onRange); $('rangeB').addEventListener('change', onRange);
   $('btnRangeAuto').onclick = done(() => App.fitLanes(true, App.activeColumn));
-  function applyBulk() {
-    const raw = $('laneBulk').value.replace(/\r/g, '').trim(); if (!raw) return;
-    let names = raw.includes('\t') ? raw.split(/\t|\n/) : raw.includes('\n') ? raw.split('\n') : raw.split(/[,，;；]/);
-    names = names.map(s => s.trim());
-    let fl = App.figLanes();
-    if (names.length > fl.length) {
-      const extra = names.length - fl.length; S().range[1] += extra; App.ensureLane(S().range[1]); fl = App.figLanes();
-      toast(L(`名称多于泳道，范围向右扩展 ${extra} 条`, `More names than lanes: the range was extended by ${pl(extra, 'lane')} to the right`));
-    }
-    fl.forEach((j, k) => { if (k < names.length) S().lanes[j - 1].name = names[k]; });
-    const nf = Math.min(names.length, fl.length);
-    $('laneBulk').value = ''; App.commit(); toast(L(`已填入 ${nf} 个泳道名`, `Filled in ${pl(nf, 'lane name')}`));
-  }
-  $('laneBulk').addEventListener('change', applyBulk);
 
   const columnName = c => c.title || L(`第 ${App.layoutColumns().indexOf(c) + 1} 列`, `Column ${App.layoutColumns().indexOf(c) + 1}`);
   function activateColumn(id) {
@@ -2272,8 +2278,7 @@
       <div class="column-tabs">${cs.map(c => `<button class="btn sm ${c === active ? 'primary' : ''}" data-column-pick="${c.id}">${esc(columnName(c))}</button>`).join('')}<button class="btn sm" id="addLayoutColumn">＋</button></div>
       <p class="hint">${L('当前列的名称与标注如下。拖区域到另一列可移动；上下拖动只排序。', 'Names and annotations below belong to this column. Drag a region across to move it; up/down only reorders.')}</p>
       <div class="field inline"><input id="columnTitle" value="${esc(active.title)}" placeholder="${L('列标题（可空）', 'Column title (optional)')}"><select id="columnTitleSide"><option value="top">${L('顶部', 'Top')}</option><option value="bottom">${L('底部', 'Bottom')}</option></select></div>
-      <details class="adv"><summary>${L('列设置', 'Column settings')}</summary><div class="field inline"><label>${L('列间距', 'Column gap')} <input id="columnGap" type="number" min="2" max="30" step="0.5" class="num" value="${S().style.columnGapMm ?? 6}"> mm</label><label class="switch"><input type="checkbox" id="alignColumnRows" ${S().style.alignColumnRows ? 'checked' : ''}>${L('按行对齐', 'Align rows')}</label></div>
-      <div class="field inline"><select id="copyColumn"><option value="">${L('复制另一列的标签…', 'Copy labels from…')}</option>${cs.filter(c => c !== active).map(c => `<option value="${c.id}">${esc(columnName(c))}</option>`).join('')}</select>${cs.length > 1 && !App.rowsInColumn(active.id).length ? `<button class="btn sm" id="removeColumn">${L('删除空列', 'Remove empty column')}</button>` : ''}</div></details>`;
+      <details class="adv"><summary>${L('列设置', 'Column settings')}</summary><div class="field inline"><label>${L('列间距', 'Column gap')} <input id="columnGap" type="number" min="2" max="30" step="0.5" class="num" value="${S().style.columnGapMm ?? 6}"> mm</label><label class="switch"><input type="checkbox" id="alignColumnRows" ${S().style.alignColumnRows ? 'checked' : ''}>${L('按行对齐', 'Align rows')}</label>${cs.length > 1 && !App.rowsInColumn(active.id).length ? `<button class="btn sm" id="removeColumn">${L('删除空列', 'Remove empty column')}</button>` : ''}</div></details>`;
     $('addLayoutColumn').onclick = done(() => { closeEd(false); closePop(); App.addColumn(); });
     box.querySelectorAll('[data-column-pick]').forEach(b => b.onclick = () => { activateColumn(b.dataset.columnPick); App.emit('change'); });
     if (!$('columnTitle')) return;
@@ -2282,7 +2287,6 @@
     $('columnTitleSide').value = active.titleSide || 'top'; $('columnTitleSide').onchange = done(e => { active.titleSide = e.target.value; });
     $('columnGap').onchange = done(e => { S().style.columnGapMm = clamp(+e.target.value || 6, 2, 30); });
     $('alignColumnRows').onchange = done(e => { S().style.alignColumnRows = e.target.checked; });
-    $('copyColumn').onchange = done(e => { if (e.target.value) App.copyColumnLabels(e.target.value, active.id); });
     if ($('removeColumn')) $('removeColumn').onclick = done(() => App.removeColumn(active.id));
   }
   $('btnMarkerFit').onclick = done(() => { const f=G.BRender.build(false); S().style.markerPt=Math.max(4,Math.floor(Math.min(S().style.markerPt||S().style.fontPt,f.markerFit||4)*2)/2); toast(L('已统一适配字号；仍有重叠时可点数字隐藏次要刻度', 'Global font fitted; if labels still overlap, click a number to hide an unneeded tick')); });
@@ -2291,16 +2295,15 @@
   function markerPopover(row, at) {
     if (!row) return;
     const marks = new Map(); row.segs.forEach(sg => App.pieceTicks(App.blot(row.blot), App.piece(App.blot(row.blot), sg.piece), sg).forEach(t => marks.set(t.id, t.k)));
-    pop.innerHTML = `<h4>${esc(App.rowLabel(row))} · ${L('区域标注', 'Region labels')}</h4>
+    pop.innerHTML = `<h4>${esc(App.rowLabel(row))} · ${L('区域设置与刻度', 'Region & ticks')}</h4>
       ${App.layoutColumns().length > 1 ? `<div class="field"><label>${L('移到排版列', 'Move to column')} <select id="regionColumn">${App.layoutColumns().map(c => `<option value="${c.id}">${esc(columnName(c))}</option>`).join('')}</select></label></div>` : ''}
-      <div class="field inline"><label>${L('全部 Marker 字号', 'Global marker font')} <input id="globalMarkerPt" type="number" min="4" max="14" step="0.5" class="num" value="${S().style.markerPt || ''}" placeholder="${S().style.markerPt || S().style.fontPt}"> pt</label>${G.FigureText.weightField('globalMarkerWeight', S().style.markerWeight)}</div>
-      <p class="hint">${L('修改字号或字重会应用到所有区域。取消勾选只隐藏数字，不删除校准点。', 'Font changes apply to every region. Unchecking hides a label; calibration is kept.')}</p>
-      <div class="marker-visibility">${[...marks].map(([id,k]) => `<label><input type="checkbox" data-mark-toggle="${id}" ${!(row.hiddenMarkers || []).includes(id) ? 'checked' : ''}>${k} kDa</label>`).join('')}</div>
+      ${marks.size ? `<p class="hint">${L('取消勾选只在本行隐藏该数字，不删校准点。', 'Unchecking hides a tick on this row only; calibration is kept.')}</p><div class="marker-visibility">${[...marks].map(([id,k]) => `<label><input type="checkbox" data-mark-toggle="${id}" ${!(row.hiddenMarkers || []).includes(id) ? 'checked' : ''}>${k} kDa</label>`).join('')}</div>` : `<p class="hint">${L('本膜条尚未在第 4 步标定 Marker 刻度。', 'No Marker ticks marked on this strip yet (step 4).')}</p>`}
+      <p class="hint" style="margin-top:6px"><button type="button" class="link" id="openGlobalMarkerFont">${L('全局 Marker 字号与字重 → 顶部「字体与字号 ▾」', 'Global Marker font & weight → "Font / sizes ▾" above')}</button></p>
       <div class="actions"><button class="btn sm danger" id="deleteProteinBox">${L('删除此蛋白框', 'Delete this protein box')}</button><button class="btn sm primary" id="markerDisplayDone">${L('完成', 'Done')}</button></div>`;
     placePopNear(at);
     const dest = pop.querySelector('#regionColumn'); if (dest) { dest.value = App.rowColumn(row); dest.onchange = () => { App.moveToColumn(row, dest.value); closePop(); App.commit(); }; }
-    pop.querySelector('#globalMarkerPt').onchange = done(e => { S().style.markerPt = e.target.value === '' ? null : clamp(+e.target.value || 7, 4, 14); });
-    pop.querySelector('#globalMarkerWeight').onchange = done(e => { const w = +e.target.value; S().style.markerWeight = w === 400 ? null : w; });
+    const openFontLink = pop.querySelector('#openGlobalMarkerFont');
+    if (openFontLink) openFontLink.onclick = () => { closePop(); G.Formatting?.openFontMenu?.(); };
     pop.querySelectorAll('[data-mark-toggle]').forEach(i => i.onchange = done(() => { row.hiddenMarkers = (row.hiddenMarkers || []).filter(id => id !== i.dataset.markToggle); if (!i.checked) row.hiddenMarkers.push(i.dataset.markToggle); }));
     pop.querySelector('#deleteProteinBox').onclick = () => { closePop(); App.deleteBox(row, App.curSeg(row)); };
     pop.querySelector('#markerDisplayDone').onclick = closePop;
@@ -2403,14 +2406,18 @@
     setTimeout(() => q('paText') && q('paText').focus({ preventScroll: true }), 0);
   }
   function renderAnno() {
-    const st = S(), rows = [];
+    const st = S(), condRows = [], rows = [];
+    const wasFoldOpen = !!$('condLayoutFold')?.open;
     st.conditions.forEach((condition, index) => {
       const side = condition.nameSide === 'right' ? 'right' : 'left';
       const alignment = ['left', 'center', 'right'].includes(condition.nameAlign) ? condition.nameAlign : side === 'right' ? 'left' : 'right';
-      rows.push(`<div class="condition-layout"><div class="condition-layout-name">${L('条件名称', 'Condition name')} · ${esc(condition.name || L('未命名', 'Unnamed'))}</div><div class="field inline">`
+      condRows.push(`<div class="condition-layout"><div class="condition-layout-name">${L('条件名称', 'Condition name')} · ${esc(condition.name || L('未命名', 'Unnamed'))}</div><div class="field inline">`
         + `<label>${L('位置', 'Side')} <select data-cond-side="${index}" aria-label="${esc(L('条件名称位置：', 'Condition name side: ') + (condition.name || index + 1))}"><option value="left"${side === 'left' ? ' selected' : ''}>${L('左侧', 'Left')}</option><option value="right"${side === 'right' ? ' selected' : ''}>${L('右侧', 'Right')}</option></select></label>`
         + `<label>${L('对齐', 'Align')} <select data-cond-align="${index}" aria-label="${esc(L('条件名称对齐：', 'Condition name alignment: ') + (condition.name || index + 1))}">${[['left', L('左对齐', 'Left')], ['center', L('居中', 'Centre')], ['right', L('右对齐', 'Right')]].map(([value, label]) => `<option value="${value}"${alignment === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label></div></div>`);
     });
+    if (condRows.length) {
+      rows.push(`<details class="cond-layout-fold" id="condLayoutFold"${wasFoldOpen ? ' open' : ''}><summary>${L(`条件名称位置与对齐（${condRows.length} 行，也可点成图条件名就地调整）`, `Condition name side & alignment (${condRows.length} — or click on figure)`)}</summary><div class="cond-fold-body">${condRows.join('')}</div></details>`);
+    }
     (st.brackets || []).forEach((bk, k) => {
       const ends = [App.row(bk.r0), App.row(bk.r1)].filter(Boolean);
       if (!ends.some(r => App.rowColumn(r) === App.activeColumn)) return;
@@ -2482,18 +2489,21 @@
     const dimensionRow = App.row(App.selRow), dimensionSegment = dimensionRow && (dimensionRow.segs.find(segment => App.boxId(segment) === App.selSeg) || dimensionRow.segs[0]);
     const hasVisibleRows = st.rows.some(r => !r.hidden);
     if ($('btnUnifyHeightStep3')) $('btnUnifyHeightStep3').disabled = !hasVisibleRows;
-    if ($('btnUnifyHeightStage')) $('btnUnifyHeightStage').classList.toggle('hidden', !hasVisibleRows || App.curStep < 3);
+    if ($('btnUnifyHeightStage')) {
+      $('btnUnifyHeightStage').classList.toggle('hidden', !hasVisibleRows || App.curStep < 3);
+      $('btnUnifyHeightStage').textContent = L('统一高', 'Unify H');
+    }
     $('boxDimensions').classList.toggle('hidden', !dimensionSegment || App.curStep !== 3);
     if (dimensionSegment) {
       const size = App.boxDimensions(dimensionRow, dimensionSegment);
-      $('boxDimensions').textContent = `${App.boxLabel(dimensionSegment)} · ${Number(size.width.toFixed(1))} × ${Number(size.height.toFixed(1))} px`;
-      $('boxDimensions').title = L('蛋白裁切框：源像素宽 × 高，不是定量积分框', 'Protein crop: source-pixel width × height, not the quantification ROI');
+      $('boxDimensions').textContent = `${App.boxLabel(dimensionSegment)} · ${Math.round(size.width)}×${Math.round(size.height)} px`;
+      $('boxDimensions').title = L(`蛋白裁切框：${Number(size.width.toFixed(1))} × ${Number(size.height.toFixed(1))} 源像素，不是定量积分框`, `Protein crop: ${Number(size.width.toFixed(1))} × ${Number(size.height.toFixed(1))} source pixels, not the quantification ROI`);
     }
     if (!b) return;
     // tabs: the exposures, shortest first, and the white-light picture the marker is read from (another white-light
     // picture only while it is shown: one per capture is common, and they look alike)
     const imgs = App.chemiOf(b).concat(App.markersOf(b).filter(r => r.id === b.marker || (rec && r.id === rec.id)));
-    $('imgTabs').innerHTML = imgs.map(r => `<button data-img="${r.id}" class="${rec && r.id === rec.id ? 'on' : ''}" title="${esc(r.name)}">${r.kind === 'marker' ? `${L('白光', 'White light')}<span class="tag-m">${r.id === b.marker ? 'Marker' : L('其他', 'other')}</span>` : esc(App.expoLabel(r))}</button>`).join('');
+    $('imgTabs').innerHTML = imgs.map(r => `<button data-img="${r.id}" class="${rec && r.id === rec.id ? 'on' : ''}" title="${esc(r.name)}">${r.kind === 'marker' ? `${L('白光', 'White')}<span class="tag-m">${r.id === b.marker ? 'Marker' : L('其他', 'other')}</span>` : esc(App.expoLabel(r))}</button>`).join('');
     $('imgTabs').querySelectorAll('button').forEach(btn => btn.onclick = () => { App.viewImg = btn.dataset.img; App.emit('select'); });
     // the picture shown: its tab scrolled into sight
     const on = $('imgTabs').querySelector('button.on');
@@ -2565,6 +2575,7 @@
       showWarnings(f.warnings.concat(ck.warn));
       $('legendHints').innerHTML = ck.legend.length ? `<b>${L('图注可参考', 'For the legend')}</b>` + ck.legend.map(esc).join('<br>') : '';
     }
+    updateFigStatusFoot();
     if (edit) { const el = editEl(edit); if (el) el.classList.add('active'); }
   }
   const edState = e => App.columnData(e.column || App.activeColumn);
@@ -2595,8 +2606,22 @@
     $('fedSize').textContent = curSize() + ' pt';
     $('fedReset').classList.toggle('hidden', !own);
     $('fedBr').classList.toggle('hidden', edit.kind !== 'group');
+    if ($('fedCondLayout')) {
+      const isCond = edit.kind === 'condname';
+      $('fedCondLayout').classList.toggle('hidden', !isCond);
+      if (isCond) {
+        const cond = textTarget(edit);
+        if (cond) {
+          const side = cond.nameSide === 'right' ? 'right' : 'left';
+          const align = ['left', 'center', 'right'].includes(cond.nameAlign) ? cond.nameAlign : (side === 'right' ? 'left' : 'right');
+          $('fedCondSide').value = side;
+          $('fedCondAlign').value = align;
+        }
+      }
+    }
     $('fedDelete').classList.toggle('hidden', !['group','condname'].includes(edit.kind));
-    $('fedHint').textContent = edit.kind === 'group' ? L('Shift+Enter 换行', 'Shift+Enter: new line') : '';
+    $('fedHint').textContent = edit.kind === 'group' ? L('Shift+Enter 换行', 'Shift+Enter: new line')
+      : edit.kind === 'lane' ? L('可粘贴多列名称自动顺延填入', 'Paste multiple names to fill consecutive lanes') : '';
   }
   function placeBar() {
     const r = edBox().getBoundingClientRect();
@@ -2669,6 +2694,56 @@
     // leaving the field finishes the edit — unless it went to the size / line-break bar
     box.addEventListener('blur', () => setTimeout(() => { if (edit && !barPress && document.activeElement !== edBox() && !bar.contains(document.activeElement)) closeEd(false); }, 120));
   });
+  fed.addEventListener('paste', e => {
+    if (!edit || edit.kind !== 'lane') return;
+    const raw = (e.clipboardData || G.clipboardData)?.getData('text/plain') || '';
+    const clean = raw.replace(/\r/g, '').replace(/\n+$/, '').trim();
+    if (!clean) return;
+    const hasTabOrNl = clean.includes('\t') || clean.includes('\n');
+    const hasSep = hasTabOrNl || /[,，;；]/.test(clean);
+    if (!hasSep) return;
+    const parts = (hasTabOrNl ? clean.split(/\t|\n/) : clean.split(/[,，;；]/)).map(s => s.trim());
+    if (parts.length < 2) return;
+    e.preventDefault();
+    const colId = edit.column || App.activeColumn;
+    if (App.activeColumn !== colId) App.activeColumn = colId;
+    const colSt = App.columnData(colId);
+    let fl = App.figLanes(colId);
+    let startIdx = fl.indexOf(edit.id);
+    if (startIdx < 0) startIdx = 0;
+    const needed = startIdx + parts.length;
+    let extended = 0;
+    if (needed > fl.length) {
+      extended = needed - fl.length;
+      colSt.range[1] += extended;
+      while (colSt.lanes.length < colSt.range[1]) colSt.lanes.push({ name: '' });
+      fl = App.figLanes(colId);
+    }
+    parts.forEach((nm, k) => {
+      const laneNum = fl[startIdx + k];
+      if (laneNum && colSt.lanes[laneNum - 1]) G.FigureText.edit(colSt.lanes[laneNum - 1], 'name', nm);
+    });
+    edit = null;
+    G.Formatting?.closed(false);
+    G.ProteinNames?.onEditorClosed?.();
+    fed.classList.add('hidden'); fta.classList.add('hidden'); bar.classList.add('hidden');
+    App.commit();
+    toast(extended
+      ? L(`已顺延填入 ${parts.length} 个泳道名（范围向右扩展 ${extended} 条）`, `Filled in ${pl(parts.length, 'lane name')} (extended range by ${pl(extended, 'lane')})`)
+      : L(`已顺延填入 ${parts.length} 个泳道名`, `Filled in ${pl(parts.length, 'lane name')}`));
+  });
+  if ($('fedCondSide')) $('fedCondSide').onchange = e => {
+    if (!edit || edit.kind !== 'condname') return;
+    const cond = textTarget(edit); if (!cond) return;
+    cond.nameSide = e.target.value;
+    syncBar(); renderAnno(); App.refresh(); App.saveDraftSoon();
+  };
+  if ($('fedCondAlign')) $('fedCondAlign').onchange = e => {
+    if (!edit || edit.kind !== 'condname') return;
+    const cond = textTarget(edit); if (!cond) return;
+    cond.nameAlign = e.target.value;
+    syncBar(); renderAnno(); App.refresh(); App.saveDraftSoon();
+  };
   bar.addEventListener('pointerdown', e => { barPress = true; if(!e.target.matches('input,select'))e.preventDefault(); setTimeout(() => { barPress = false; }, 800); });
   bar.addEventListener('mousedown', e => {if(!e.target.matches('input,select'))e.preventDefault();});
   bar.addEventListener('click', e => {
@@ -2980,10 +3055,19 @@
    * 4) runs its mode on the membrane view; done steps fold to a line and open again on a click; later ones wait.
    * The top bar says what to do in the open step, and a click on it does it. */
   const STEP_SEC = { 1: 'secImages', 2: 'secPieces', 3: 'secRows', 4: 'secMarker', 5: 'secNames' };
-  const toolNav=document.createElement('nav');toolNav.id='toolNav';toolNav.className='tool-nav';toolNav.setAttribute('aria-label',L('编辑工具','Editing tools'));
-  const toolNames=()=>[L('分组','Groups'),L('膜区','Strips'),L('蛋白框','Boxes'),'Marker',L('成图','Figure')];
-  toolNames().forEach((name,i)=>{const button=document.createElement('button');button.type='button';button.dataset.tool=String(i+1);button.textContent=name;button.onclick=()=>openStep(i+1);toolNav.appendChild(button);});
-  $('sections').prepend(toolNav);
+  const toolNav=document.createElement('nav');toolNav.id='toolNav';toolNav.className='tool-nav step-capsule hidden';toolNav.setAttribute('aria-label',L('制图流程','Workflow steps'));
+  const toolNames=()=>[L('分组','Groups'),L('膜条','Strips'),L('蛋白框','Boxes'),'Marker',L('成图','Figure')];
+  toolNames().forEach((name,i)=>{
+    const button=document.createElement('button');button.type='button';button.className='st-btn';button.dataset.tool=String(i+1);
+    button.innerHTML=`<span class="st-n">${i+1}</span><span class="st-lbl">${esc(name)}</span>`;
+    button.onclick=()=>{if(inQuant())qClose();openStep(i+1);};
+    toolNav.appendChild(button);
+  });
+  const topQuantSep=document.createElement('span');topQuantSep.className='st-div';topQuantSep.setAttribute('aria-hidden','true');toolNav.appendChild(topQuantSep);
+  const topQuantBtn=document.createElement('button');topQuantBtn.type='button';topQuantBtn.id='btnTopQuant';topQuantBtn.className='st-btn st-quant';topQuantBtn.textContent=L('定量','Quant');
+  topQuantBtn.onclick=()=>{if(inQuant())qClose();else qOpen();};
+  toolNav.appendChild(topQuantBtn);
+  ($('topStepHost')||$('sections')).prepend(toolNav);
 
   // the pieces the figure uses that have fewer than 2 marks ({b, pc}), and them in words: "膜条 B、C" /
   // "膜 1 的膜条 B、C，膜 2 的膜条 A"
@@ -3203,8 +3287,23 @@
   $('coach').addEventListener('click', () => { if (coachAct) coachAct(); });
   // the steps' look: open / done / waiting; the figure's placeholder until there are boxes
   function renderSteps() {
-    const st = S(), cur = App.curStep || st.step;
-    toolNav.querySelectorAll('button').forEach((b,i)=>{b.textContent=toolNames()[i];b.disabled=i+1>st.step;b.classList.toggle('on',i+1===cur);b.setAttribute('aria-current',i+1===cur?'step':'false');});
+    const st = S();
+    toolNav.classList.toggle('hidden', !st);
+    $('coach').classList.toggle('hidden', !st);
+    if (!st) return;
+    const cur = App.curStep || st.step, qOn = inQuant();
+    toolNav.setAttribute('aria-label', L('制图流程', 'Workflow steps'));
+    toolNav.querySelectorAll('button[data-tool]').forEach((b, i) => {
+      const idx = i + 1, isCur = !qOn && idx === cur, isDone = idx < st.step;
+      b.innerHTML = `<span class="st-n">${isDone && !isCur ? '✓' : idx}</span><span class="st-lbl">${esc(toolNames()[i])}</span>`;
+      b.disabled = idx > st.step;
+      b.classList.toggle('on', isCur);
+      b.classList.toggle('done', isDone);
+      b.setAttribute('aria-current', isCur ? 'step' : 'false');
+    });
+    topQuantBtn.textContent = L('定量', 'Quant');
+    topQuantBtn.classList.toggle('on', qOn);
+    topQuantBtn.disabled = !st.rows.some(r => !r.hidden);
     Object.entries(STEP_SEC).forEach(([n, id]) => {
       n = +n;
       const el = $(id);
@@ -3273,11 +3372,11 @@
   }
   App.on(what => {
     if (what === 'storage') return;
-    if (what === 'empty') { pcSeen.clear(); $('emptyState').classList.remove('hidden'); $('sections').classList.add('hidden'); $('preview').innerHTML=''; $('figEmpty').classList.remove('hidden'); $('levelBar').classList.add('hidden'); App.curStep=1; G.View.draw(); offerDraft();return; }
+    if (what === 'empty') { pcSeen.clear(); $('emptyState').classList.remove('hidden'); $('sections').classList.add('hidden'); toolNav.classList.add('hidden'); $('coach').classList.add('hidden'); $('figStatusFoot')?.classList.add('hidden'); $('preview').innerHTML=''; $('figEmpty').classList.remove('hidden'); $('levelBar').classList.add('hidden'); App.curStep=1; G.View.draw(); offerDraft();return; }
     if (!S()) return;
     if (what === 'loaded') {
       openSteps.clear(); openSteps.add(S().step); App.stepsStarted=true;
-      $('emptyState').classList.add('hidden'); $('sections').classList.remove('hidden'); $('draftBox').classList.add('hidden');
+      $('emptyState').classList.add('hidden'); $('sections').classList.remove('hidden'); toolNav.classList.remove('hidden'); $('coach').classList.remove('hidden'); $('draftBox').classList.add('hidden');
       // the step to go on with (a membrane just added: its Marker picture first)
       App.curStep = S().step;
       if (App.curStep === 1) { const b = App.blot(App.viewBlot); if (b && b.marker) App.viewImg = b.marker; }

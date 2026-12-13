@@ -364,7 +364,7 @@ export async function quantChecks(browser, base) {
     await page.waitForSelector('body.quant-mode', { timeout: 10000 });
     // the table can be pasted straight into Excel: TSV, header first, same numbers as the screen
     await page.evaluate(() => { window.__clip = null; });
-    await page.click('#qCopy');
+    await page.click('#qCopyTop');
     const tsv = await takeClip();
     check('"copy table" copies TSV with a header row and one line per protein',
       !!tsv && tsv.split('\n')[0].split('\t')[0] === 'Protein' && tsv.split('\n').length > 2 && tsv.includes('\t'),

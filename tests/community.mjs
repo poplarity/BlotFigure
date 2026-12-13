@@ -37,7 +37,7 @@ export async function communityChecks(browser,base,root){
    await page.evaluate(()=>{window.originalSVG=Export.exportSVG;Export.exportSVG=()=>{throw Error('mock failed export');};});await page.click('#btnExportMenu');await page.click('#btnSVG');assert(await page.locator('#exportThanks').evaluate(e=>e.classList.contains('hidden')));await page.evaluate(()=>Export.exportSVG=originalSVG);
   });
   await check('Feedback and update UI never change WB geometry or selected exposures',async()=>{
-   const before=await page.evaluate(()=>JSON.stringify(BApp.S));await page.click('#btnCommunity');await page.click('#communityClose');await page.click('#btnFile');await page.click('#btnUpdates');await page.click('#updatesClose');assert.equal(await page.evaluate(()=>JSON.stringify(BApp.S)),before);
+   const before=await page.evaluate(()=>JSON.stringify(BApp.S));await page.click('#btnCommunity');await page.click('#communityClose');await page.click('#btnHelp');await page.click('#btnHelpUpdates');await page.click('#updatesClose');await page.click('#btnHelpClose');assert.equal(await page.evaluate(()=>JSON.stringify(BApp.S)),before);
   });
   await check('Single-file offline history and feedback copy fallback remain available',async()=>{
    const p=await ctx.newPage();await p.goto(pathToFileURL(path.join(root,'dist/BlotFigure.html')).href+'?lang=en');await p.click('#btnUpdatesStart');assert(await p.locator('#updatesHistory').count());await p.click('#updatesClose');await p.click('#btnCommunity');await p.click('#communityChoices [data-support="feedback"]');assert(await p.locator('#feedbackSend').isDisabled());assert(await p.locator('#feedbackCopy').isVisible());await p.close();

@@ -53,8 +53,13 @@ export async function layoutChecks(browser, base) {
     });
     await check('column titles, lane names and Excel conditions are independent', async () => {
       await page.fill('#columnTitle', 'Drug response'); await page.locator('#columnTitle').press('Tab');
-      await page.locator('#laneBulk').evaluate(el=>el.closest('details').open=true);
-      await page.fill('#laneBulk', 'Ctrl, Drug'); await page.locator('#laneBulk').press('Tab');
+      const col = await page.evaluate(() => layoutColumn);
+      await page.locator(`g[data-edit="lane"][data-column="${col}"]`).first().click();
+      await page.evaluate(() => {
+        const ev = new Event('paste', { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, 'clipboardData', { value: { getData: () => 'Ctrl, Drug' } });
+        document.getElementById('floatEd').dispatchEvent(ev);
+      });
       await page.locator('#conditionBulk').evaluate(el => el.closest('details').open = true);
       await page.fill('#conditionBulk', 'Dose\t0\t10 nM\nTime\t\t24 h'); await page.click('#condReplace');
       assert(await page.evaluate(() => {
@@ -121,8 +126,10 @@ export async function layoutChecks(browser, base) {
       // WebKit reports an incorrect text quad inside this translated SVG group.
       const marker = page.locator(`g[data-edit="marker"][data-row="${await page.evaluate(()=>layoutRow)}"]`).last();
       await marker.click();
-      await page.fill('#globalMarkerPt','4.5'); await page.locator('#globalMarkerPt').press('Tab');
-      await page.locator('[data-mark-toggle]').first().uncheck(); await page.click('#markerDisplayDone');
+      await page.locator('[data-mark-toggle]').first().uncheck();
+      await page.click('#openGlobalMarkerFont');
+      await page.fill('#markerPt','4.5'); await page.locator('#markerPt').press('Tab');
+      await page.click('#figureFontButton');
       assert(await page.evaluate(() => {
         const r=BApp.row(layoutRow),s=r.segs[0],p=BApp.pieceOf(r,s);
         return BApp.S.style.markerPt===4.5 && !r.markerPt && r.hiddenMarkers.length===1 && p.marks.length===2 && JSON.stringify(BApp.pieceCal(BApp.blot(r.blot),p,s))===calBefore;
