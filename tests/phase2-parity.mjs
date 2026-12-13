@@ -50,7 +50,7 @@ export async function phase2Checks(browser, base) {
 
       const diag = await page.evaluate(() => {
         const svg = document.querySelector('#customMiniDiagram svg');
-        const refLines = svg ? svg.querySelectorAll('line[stroke="#d97706"]').length : 0;
+        const refLines = svg ? svg.querySelectorAll('rect[fill="#ea580c"], line[stroke="#d97706"]').length : 0;
         const chips = document.querySelectorAll('#customMarkerPreview > span').length;
         return { hasSvg: !!svg, refLines, chips };
       });
@@ -376,6 +376,78 @@ export async function phase2Checks(browser, base) {
       const dl = await page.evaluate(() => window.__testDownloads[0]);
       assert(dl.name.endsWith('.pptx') && dl.size > 5000);
       assert.equal(await page.evaluate(() => document.getElementById('preflightDlg').classList.contains('hidden')), true);
+    });
+
+    await check('custom Marker deletion (builder & Step 4 chooser, durable across reload) + Step 2 3x2 split alignment + start-screen zero overflow', async () => {
+      // 1. Verify Step 2 split grid has 3 pixel-aligned inputs & 3 pixel-aligned selects with zero horizontal overflow
+      const step2Metrics = await page.evaluate(() => {
+        UI.openStep(2);
+        const b = BApp.S.blots[0];
+        BApp.setBlotSplit(b, { mode: 'split', dividerLane: 5 });
+        BApp.emit('change');
+        const r = sel => document.querySelector(sel).getBoundingClientRect();
+        const i1 = r('#leftLanesBefore'), i2 = r('#dividerLane'), i3 = r('#rightLanesBefore');
+        const s1 = r('#multiSegmentBox [data-seg-col="0"]'), s2 = r('#singleDividerSpan'), s3 = r('#multiSegmentBox [data-seg-col="1"]');
+        const box = document.getElementById('stripSplitFields');
+        return {
+          inputYDiff: Math.max(Math.abs(i1.top - i2.top), Math.abs(i2.top - i3.top)),
+          selectYDiff: Math.max(Math.abs(s1.top - s2.top), Math.abs(s2.top - s3.top)),
+          overflow: box.scrollWidth - box.clientWidth
+        };
+      });
+      assert(step2Metrics.inputYDiff <= 1, 'Step 2 lane inputs must share exact horizontal baseline');
+      assert(step2Metrics.selectYDiff <= 1, 'Step 2 routing selects must share exact horizontal baseline');
+      assert(step2Metrics.overflow <= 1, 'Step 2 split card must have zero horizontal overflow');
+
+      // 2. Create two custom Markers, delete one from Custom Marker Builder and one from Step 4 chooser, verify durable across reload
+      await page.evaluate(() => {
+        BApp.setMode(null);
+        ProteinLadders.saveCustom('Temp Delete A', [140, 90, 45, 20]);
+        ProteinLadders.saveCustom('Temp Delete B', [160, 100, 50, 25]);
+        UI.openStep(4);
+      });
+      await page.waitForSelector('#secMarker.open #btnCustomMarker');
+      await page.click('#btnCustomMarker');
+      await page.waitForSelector('#customSavedSection:not(.hidden)');
+      const countBefore = await page.evaluate(() => ProteinLadders.custom().length);
+      assert(countBefore >= 2);
+      const idA = await page.evaluate(() => ProteinLadders.custom().find(l => l.name === 'Temp Delete A').id);
+      await page.click(`#customSavedSection [data-del-custom="${idA}"]`);
+      assert.equal(await page.evaluate(id => !!ProteinLadders.get(id), idA), false);
+      await page.click('#libraryDlg .dlg-x');
+
+      // Delete second custom Marker from Step 4 searchable chooser (#markerModelDeleteCustom)
+      const idB = await page.evaluate(() => ProteinLadders.custom().find(l => l.name === 'Temp Delete B').id);
+      await page.click('#markerPanel .ladder-search-btn');
+      await page.waitForSelector('#markerModelDlg:not(.hidden)');
+      await page.fill('#markerModelSearch', 'Temp Delete B');
+      await page.click('#markerModelDeleteCustom');
+      await page.click('#markerModelClose');
+      await page.evaluate(() => ProteinLadders.flush());
+      assert.equal(await page.evaluate(id => !!ProteinLadders.get(id), idB), false);
+
+      // 3. Reload start screen and verify deleted custom Markers do NOT resurrect + start screen has zero overflow
+      await page.evaluate(() => { BApp.leaving = true; });
+      await page.goto(`${base}/index.html?lang=zh`);
+      await page.waitForFunction(() => window.BApp && window.ProteinLadders && window.Extras);
+      const afterReload = await page.evaluate(async ([a, b]) => {
+        await ProteinLadders.ready;
+        const empty = document.getElementById('emptyState');
+        const feCard = document.querySelector('#figEmpty .fe-card');
+        const presetEntry = document.getElementById('startPresetEntry');
+        return {
+          hasA: !!ProteinLadders.get(a),
+          hasB: !!ProteinLadders.get(b),
+          inEmptyState: empty.contains(presetEntry),
+          emptyOverflow: empty.scrollWidth - empty.clientWidth,
+          feOverflow: feCard.scrollWidth - feCard.clientWidth,
+          entryOverflow: presetEntry.scrollWidth - presetEntry.clientWidth
+        };
+      }, [idA, idB]);
+      assert.equal(afterReload.hasA, false, 'deleted custom Marker A must stay deleted after reload');
+      assert.equal(afterReload.hasB, false, 'deleted custom Marker B must stay deleted after reload');
+      assert.equal(afterReload.inEmptyState, true, '#startPresetEntry must sit inside #emptyState');
+      assert(afterReload.emptyOverflow <= 1 && afterReload.feOverflow <= 1 && afterReload.entryOverflow <= 1);
     });
 
     assert.equal(pageErrors.length, 0, 'unexpected page errors: ' + pageErrors.join(' | '));

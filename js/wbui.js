@@ -1387,24 +1387,27 @@
 
     let barHtml = '';
     if (b.autoSplitApplied) {
-      barHtml += `<div class="ps-auto-banner"><span>${L('✨ 已自动识别中间 Marker 分隔与分列（可直接点下一步生成蛋白框；若位置有偏差可直接拖动或点 × 取消）', '✨ Auto-detected internal Marker divider(s) & column routing (ready to generate boxes, or drag / click × to adjust)')}</span></div>`;
+      barHtml += `<div class="ps-auto-banner"><span>${L('已自动识别中间 Marker 分隔；可在膜图拖动 M 线微调，或直接点下一步。', 'Auto-detected internal Marker divider(s); drag M on the strip to fine-tune, or click Next.')}</span></div>`;
     }
-    if (pcs.length > 1 || App.blotSplitActive(b)) {
-      barHtml += `<div class="ps-chips"><span class="ps-chips-lbl">${L('逐条膜设置：', 'Per-strip setup:')}</span>`
-        + pcs.map(p => `<button type="button" class="ps-chip${p.id === activePc.id ? ' on' : ''}" data-sel-piece="${esc(p.id)}"><span>${L('膜条', 'Strip')} ${esc(p.letter || '?')}</span><small>${esc(pieceBadgeSummary(b, p))}</small></button>`).join('')
+    if (pcs.length > 1 && App.blotSplitActive(b)) {
+      barHtml += `<div class="ps-chips"><span class="ps-chips-lbl">${L('选择膜条', 'Strip')}</span>`
+        + pcs.map(p => `<button type="button" class="ps-chip${p.id === activePc.id ? ' on' : ''}" data-sel-piece="${esc(p.id)}"><span>${esc(p.letter || '?')}</span><small>${esc(pieceBadgeSummary(b, p))}</small></button>`).join('')
         + `</div>`;
     }
     const hasMarkerRef = !!App.markerRec(b);
-    barHtml += `<div class="ps-actions">`
-      + (sp.dividers.length === 0
-        ? `<label class="inline-label" style="font-size:12px">${L(`膜条 ${activePc.letter || ''} 归入`, `Strip ${activePc.letter || ''} →`)} <select id="pieceTargetColumn">${colOpts(sp.segments[0]?.col || 1)}</select></label>`
-        : '')
-      + (hasMarkerRef ? `<button type="button" class="btn sm" id="btnAutoDetectDividers" title="${esc(L('从白光/复合参考图中自动识别中间分隔 Marker 泳道并匹配各膜条列号', 'Automatically detect internal prestained Marker dividers from the reference image'))}">${L('✨ 自动识别分隔', '✨ Auto-detect dividers')}</button>` : '')
-      + `<button type="button" class="btn sm" id="btnAddPieceDivider">${sp.dividers.length === 0 ? L('＋ 在此膜条标分隔 Marker', '+ Add Marker divider on strip') : L('＋ 再加一处 M 分隔', '+ Add another M divider')}</button>`
-      + (sp.dividers.length > 0 ? `<button type="button" class="btn sm ghost" id="btnClearPieceDivider">${L('此膜条不分隔', 'No divider on this strip')}</button>` : '')
-      + (pcs.length > 1 && (sp.dividers.length > 0 || (sp.segments[0]?.col || 1) > 1) ? `<button type="button" class="btn sm ghost" id="btnSyncPieceDividers" title="${esc(L('按原图真实横向位置把分隔投射到同图对齐的膜条（短膜自动匹配对应列，不按百分比硬套）', 'Project dividers by true image X position onto aligned strips (short cut strips receive matching column automatically)'))}">${L('⇄ 同步到对齐膜条', '⇄ Sync to aligned strips')}</button>` : '')
-      + (hasSideBySide ? `<button type="button" class="btn sm ghost" id="btnAutoSideBySide">${L('⇄ 并排短膜自动分列', '⇄ Auto-column side-by-side strips')}</button>` : '')
-      + `</div>`;
+    const showActions = App.blotSplitActive(b) || hasMarkerRef || hasSideBySide;
+    if (showActions) {
+      barHtml += `<div class="ps-actions">`
+        + (App.blotSplitActive(b) && sp.dividers.length === 0
+          ? `<label class="ps-target-col">${L(`膜条 ${activePc.letter || ''} 归入`, `Strip ${activePc.letter || ''} →`)} <select id="pieceTargetColumn">${colOpts(sp.segments[0]?.col || 1)}</select></label>`
+          : '')
+        + (hasMarkerRef ? `<button type="button" class="btn sm" id="btnAutoDetectDividers" title="${esc(L('从白光/复合参考图中自动识别中间分隔 Marker 泳道并匹配各膜条列号', 'Automatically detect internal prestained Marker dividers from the reference image'))}">${L('自动识别分隔', 'Auto-detect')}</button>` : '')
+        + (App.blotSplitActive(b) ? `<button type="button" class="btn sm" id="btnAddPieceDivider">${sp.dividers.length === 0 ? L('＋ 标 M 分隔', '+ Add M divider') : L('＋ 再加 M', '+ More M')}</button>` : '')
+        + (App.blotSplitActive(b) && sp.dividers.length > 0 && pcs.length > 1 ? `<button type="button" class="btn sm ghost" id="btnClearPieceDivider">${L('本条不拆', 'Keep whole')}</button>` : '')
+        + (App.blotSplitActive(b) && pcs.length > 1 && (sp.dividers.length > 0 || (sp.segments[0]?.col || 1) > 1) ? `<button type="button" class="btn sm ghost" id="btnSyncPieceDividers" title="${esc(L('按原图真实横向位置把分隔投射到同图对齐的膜条', 'Project dividers by true image X position onto aligned strips'))}">${L('同步其余膜条', 'Sync strips')}</button>` : '')
+        + (hasSideBySide ? `<button type="button" class="btn sm ghost" id="btnAutoSideBySide">${L('并排短膜分列', 'Split side-by-side')}</button>` : '')
+        + `</div>`;
+    }
     bar.innerHTML = barHtml;
 
     const autoDetBtn = $('btnAutoDetectDividers');
@@ -1462,23 +1465,22 @@
     }
     if (sp.dividers.length === 1) {
       const d0 = sp.dividers[0], s0 = sp.segments[0], s1 = sp.segments[1];
-      multiBox.innerHTML = `<div class="ms-row ms-div"><b>${L('M 跳过', 'M skip')}</b>`
-        + `<select id="singleDividerSpan">${[1, 2, 3, 4].map(n => `<option value="${n}"${n === (d0.spanLanes || 1) ? ' selected' : ''}>${L(`${n} 道 Marker`, `${n} Marker lane${n > 1 ? 's' : ''}`)}</option>`).join('')}</select>`
-        + `<span>${L('左→', 'L→')}</span><select data-seg-col="0">${colOpts(s0?.col || 1)}</select>`
-        + `<span>${L('右→', 'R→')}</span><select data-seg-col="1">${colOpts(s1?.col || 2)}</select>`
+      multiBox.innerHTML = `<div class="split-route-grid">`
+        + `<label><span>${L('左半归入', 'Left →')}</span><select data-seg-col="0">${colOpts(s0?.col || 1)}</select></label>`
+        + `<label><span>${L('M 占几道', 'M width')}</span><select id="singleDividerSpan">${[1, 2, 3, 4].map(n => `<option value="${n}"${n === (d0.spanLanes || 1) ? ' selected' : ''}>${L(`${n} 道`, `${n} lane${n > 1 ? 's' : ''}`)}</option>`).join('')}</select></label>`
+        + `<label><span>${L('右半归入', 'Right →')}</span><select data-seg-col="1">${colOpts(s1?.col || 2)}</select></label>`
         + `</div>`;
     } else {
       const rowsHtml = [];
       for (let i = 0; i < sp.segments.length; i++) {
         const seg = sp.segments[i];
-        rowsHtml.push(`<div class="ms-row"><b>${L(`第 ${i + 1} 段`, `Seg ${i + 1}`)}</b>`
-          + `<label class="inline-label">${L('道数', 'Lanes')} <input type="number" class="num" min="1" max="60" step="1" data-seg-lanes="${i}" value="${seg.lanes || ''}" placeholder="${esc(L('自动', 'Auto'))}"></label>`
-          + `<label class="inline-label">${L('归入', 'To')} <select data-seg-col="${i}">${colOpts(seg.col || (i + 1))}</select></label></div>`);
+        rowsHtml.push(`<div class="ms-row ms-seg"><b>${L(`第 ${i + 1} 段`, `Seg ${i + 1}`)}</b>`
+          + `<label class="ms-cell"><span>${L('道数', 'Lanes')}</span><input type="number" class="num" min="1" max="60" step="1" data-seg-lanes="${i}" value="${seg.lanes || ''}" placeholder="${esc(L('自动', 'Auto'))}"></label>`
+          + `<label class="ms-cell"><span>${L('归入', 'To')}</span><select data-seg-col="${i}">${colOpts(seg.col || (i + 1))}</select></label></div>`);
         if (i < sp.dividers.length) {
           const d = sp.dividers[i];
-          rowsHtml.push(`<div class="ms-row ms-div"><b>M${i + 1}</b>`
-            + `<label class="inline-label">${L('跳过', 'Skip')} <select data-div-span="${i}">${[1, 2, 3, 4].map(n => `<option value="${n}"${n === (d.spanLanes || 1) ? ' selected' : ''}>${L(`${n} 道`, `${n} lane${n > 1 ? 's' : ''}`)}</option>`).join('')}</select></label>`
-            + `<span class="hint" style="margin:0">${L('可在膜图拖动位置或拉宽边缘', 'Drag on strip to move or widen')}</span>`
+          rowsHtml.push(`<div class="ms-row ms-div"><span class="ms-div-tag">M${i + 1}</span>`
+            + `<label class="ms-div-span"><span>${L('跳过', 'Skip')}</span><select data-div-span="${i}">${[1, 2, 3, 4].map(n => `<option value="${n}"${n === (d.spanLanes || 1) ? ' selected' : ''}>${L(`${n} 道`, `${n} lane${n > 1 ? 's' : ''}`)}</option>`).join('')}</select></label>`
             + `<button type="button" class="x" data-div-del="${esc(d.id)}" title="${esc(L('删除此分隔', 'Remove divider'))}" aria-label="${esc(L('删除此分隔', 'Remove divider'))}">×</button></div>`);
         }
       }
@@ -1843,16 +1845,31 @@
     $('markerModelTarget').textContent = L(`为「${App.blotName(b)}」选择 Marker 型号`, `Choose ladder for "${App.blotName(b)}"`);
     resultsEl.innerHTML = all.length ? all.map(l => {
       const fav = G.ProteinLadders.isFavorite(l.id);
-      return `<div class="marker-model-row"><button type="button" data-model-id="${l.id}" aria-pressed="${l.id === modelCandidate}" class="marker-model-result${l.id === modelCandidate ? ' selected' : ''}"><span>${esc(G.ProteinLadders.label(l))}</span><small>${fav ? '★ ' : ''}${L(`${l.sizes.length} 条带`, `${l.sizes.length} bands`)} · kDa${l.id === b.ladderId ? ' · ' + L('当前', 'Current') : ''}</small></button><button type="button" class="marker-star-btn" data-star-id="${l.id}" aria-pressed="${fav}" aria-label="${fav ? L('取消收藏常用', 'Remove from starred') : L('收藏为常用', 'Star as common')}" title="${fav ? L('取消收藏常用', 'Remove from starred') : L('收藏为常用（排在列表顶部）', 'Star as common (pinned at top)')}">${fav ? '★' : '☆'}</button></div>`;
+      const delBtn = l.custom ? `<button type="button" class="marker-del-btn" data-del-custom="${esc(l.id)}" aria-label="${esc(L('删除自定义型号', 'Delete custom model'))}" title="${esc(L('删除此自定义 Marker', 'Delete this custom Marker'))}">×</button>` : '';
+      return `<div class="marker-model-row"><button type="button" data-model-id="${l.id}" aria-pressed="${l.id === modelCandidate}" class="marker-model-result${l.id === modelCandidate ? ' selected' : ''}"><span>${esc(G.ProteinLadders.label(l))}</span><small>${fav ? '★ ' : ''}${l.custom ? L('自定义 · ', 'Custom · ') : ''}${L(`${l.sizes.length} 条带`, `${l.sizes.length} bands`)} · kDa${l.id === b.ladderId ? ' · ' + L('当前', 'Current') : ''}</small></button><button type="button" class="marker-star-btn" data-star-id="${l.id}" aria-pressed="${fav}" aria-label="${fav ? L('取消收藏常用', 'Remove from starred') : L('收藏为常用', 'Star as common')}" title="${fav ? L('取消收藏常用', 'Remove from starred') : L('收藏为常用（排在列表顶部）', 'Star as common (pinned at top)')}">${fav ? '★' : '☆'}</button>${delBtn}</div>`;
     }).join('') : `<p class="marker-model-empty">${L('没有找到型号。试试品牌、货号或分子量数字，也可添加自定义型号。', 'No matching ladder. Try a brand, catalogue number or band size, or add a custom ladder.')}</p>`;
     resultsEl.querySelectorAll('[data-model-id]').forEach(btn => btn.onclick = () => { modelCandidate = btn.dataset.modelId; renderLadderChooser(true); resultsEl.querySelector(`[data-model-id="${modelCandidate}"]`)?.focus({ preventScroll: true }); });
     resultsEl.querySelectorAll('[data-star-id]').forEach(btn => btn.onclick = () => { G.ProteinLadders.toggleFavorite(btn.dataset.starId); renderLadderChooser(true); if (S()) renderMarker(); resultsEl.querySelector(`[data-star-id="${btn.dataset.starId}"]`)?.focus({ preventScroll: true }); });
+    const handleDeleteCustomModel = id => {
+      const target = G.ProteinLadders.get(id);
+      if (!target || !target.custom) return;
+      const nm = G.ProteinLadders.label(target);
+      G.ProteinLadders.deleteCustom(id);
+      App.purgeDeletedLadder?.(id);
+      if (modelCandidate === id) modelCandidate = '';
+      renderLadderChooser(true);
+      if (S()) renderMarker();
+      toast(L(`已删除自定义 Marker「${nm}」`, `Deleted custom Marker "${nm}"`));
+    };
+    resultsEl.querySelectorAll('[data-del-custom]').forEach(btn => btn.onclick = e => { e.stopPropagation(); handleDeleteCustomModel(btn.dataset.delCustom); });
     resultsEl.scrollTop = scroll;
     const lad = G.ProteinLadders.get(modelCandidate);
     $('markerModelApply').disabled = !lad;
-    $('markerModelPreview').innerHTML = lad ? `<h4>${esc(G.ProteinLadders.label(lad))}</h4><p class="hint">${L('从大到小', 'Largest to smallest')} · kDa</p><div class="model-size-chips">${lad.sizes.map(k => `<span class="${(lad.ref || []).includes(k) ? 'reference' : ''}">${k}${(lad.ref || []).includes(k) ? ' ★' : ''}</span>`).join('')}</div><p class="hint">${L('★ 为厂家标明的彩色 / 加粗参考带。', '★ marks manufacturer coloured / bold reference bands.')}</p><button class="btn sm" id="markerModelFavorite">${G.ProteinLadders.isFavorite(lad.id) ? L('★ 已收藏为常用', '★ Starred as common') : L('☆ 收藏为常用', '☆ Star as common')}</button>`
+    $('markerModelPreview').innerHTML = lad ? `<h4>${esc(G.ProteinLadders.label(lad))}</h4><p class="hint">${L('从大到小', 'Largest to smallest')} · kDa${lad.custom ? ' · ' + L('自定义型号', 'Custom model') : ''}</p><div class="model-size-chips">${lad.sizes.map(k => `<span class="${(lad.ref || []).includes(k) ? 'reference' : ''}">${k}${(lad.ref || []).includes(k) ? ' ★' : ''}</span>`).join('')}</div><p class="hint">${L('★ 为厂家标明的彩色 / 加粗参考带。', '★ marks manufacturer coloured / bold reference bands.')}</p><div class="marker-preview-actions"><button type="button" class="btn sm" id="markerModelFavorite">${G.ProteinLadders.isFavorite(lad.id) ? L('★ 已收藏为常用', '★ Starred as common') : L('☆ 收藏为常用', '☆ Star as common')}</button>${lad.custom ? `<button type="button" class="btn sm" id="markerModelEditCustom">${L('编辑…', 'Edit…')}</button><button type="button" class="btn sm danger" id="markerModelDeleteCustom">${L('删除此型号', 'Delete model')}</button>` : ''}</div>`
       : `<p class="hint">${L('可在下方添加自定义条带大小或导入文件。', 'Add custom band sizes or import a file below.')}</p>`;
     if ($('markerModelFavorite')) $('markerModelFavorite').onclick = () => { G.ProteinLadders.toggleFavorite(lad.id); renderLadderChooser(true); if (S()) renderMarker(); $('markerModelFavorite')?.focus(); };
+    if ($('markerModelEditCustom')) $('markerModelEditCustom').onclick = () => { const tb = modelTarget?.blot; closeLadderChooser(false); G.Extras?.customMarker(tb, null, lad.id); };
+    if ($('markerModelDeleteCustom')) $('markerModelDeleteCustom').onclick = () => handleDeleteCustomModel(lad.id);
   }
   function openLadderChooser(b, anchor) {
     if (!App.S || !b) return;

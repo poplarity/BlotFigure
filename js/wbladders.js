@@ -71,9 +71,10 @@
   function readLegacy(){try{return validCustom(JSON.parse(G.PrefStorage?.getItem(KEY)||'[]'));}catch{return [];}}
   function readFavs(){try{const raw=JSON.parse(G.PrefStorage?.getItem(FAV_KEY)||'[]');return Array.isArray(raw)?raw.filter(x=>typeof x==='string'):[];}catch{return [];}}
   let custom=readLegacy(),favIds=readFavs(),dbPromise=null,writeQueue=Promise.resolve(),durable=false;
+  const removedIds=new Set();
   const loadCustom=()=>custom;
   const changed=()=>G.dispatchEvent(new Event('blotfigure-markers-changed'));
-  function merge(incoming){const map=new Map(incoming.map(l=>[l.id,l]));for(const l of custom){const old=map.get(l.id);if(!old||(l.updatedAt||0)>=(old.updatedAt||0))map.set(l.id,l);}custom=[...map.values()];}
+  function merge(incoming){const map=new Map(incoming.filter(l=>!removedIds.has(l.id)).map(l=>[l.id,l]));for(const l of custom){if(removedIds.has(l.id))continue;const old=map.get(l.id);if(!old||(l.updatedAt||0)>=(old.updatedAt||0))map.set(l.id,l);}custom=[...map.values()];}
   function database(){
     if(!dbPromise)dbPromise=new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>reject(new Error('Marker cache timeout')),3000);
@@ -84,13 +85,14 @@
     });
     return dbPromise;
   }
-  async function transaction(mode,value,favsValue){const db=await database();return new Promise((resolve,reject)=>{
+  async function transaction(mode,value,favsValue,deleted){const db=await database();return new Promise((resolve,reject)=>{
     const tx=db.transaction('catalog',mode),st=tx.objectStore('catalog'),r=st.get('ladders'),rf=st.get('favorites');let result={ladders:undefined,favorites:undefined};
     r.onsuccess=()=>{
       if(mode==='readonly'){result.ladders=r.result;return;}
-      // Merge inside the write transaction so another tab's imports cannot be lost.
+      // Merge inside the write transaction so another tab's imports cannot be lost, while honouring explicit deletes.
       const merged=new Map(validCustom(r.result).map(l=>[l.id,l]));
-      for(const l of value){const old=merged.get(l.id);if(!old||(l.updatedAt||0)>=(old.updatedAt||0))merged.set(l.id,l);}
+      for(const id of (deleted||[]))merged.delete(id);
+      for(const l of value){if(deleted&&deleted.includes(l.id))continue;const old=merged.get(l.id);if(!old||(l.updatedAt||0)>=(old.updatedAt||0))merged.set(l.id,l);}
       result.ladders=[...merged.values()];st.put(result.ladders,'ladders');
     };
     rf.onsuccess=()=>{
@@ -115,9 +117,10 @@
   function persist(){
     G.PrefStorage?.setItem(KEY,JSON.stringify(custom));
     G.PrefStorage?.setItem(FAV_KEY,JSON.stringify(favIds));
+    const delSnap=[...removedIds];
     writeQueue=writeQueue.catch(()=>{}).then(async()=>{
       await ready;
-      try{const r=await transaction('readwrite',JSON.parse(JSON.stringify(custom)),favIds.slice());merge(r?.ladders||[]);durable=true;}catch{durable=false;}
+      try{const r=await transaction('readwrite',JSON.parse(JSON.stringify(custom)),favIds.slice(),delSnap);merge(r?.ladders||[]);durable=true;}catch{durable=false;}
       return durable||!!G.PrefStorage?.persistent;
     });return writeQueue;
   }
@@ -155,7 +158,15 @@
   function saveCustom(name, sizes, options={}) {
     sizes=parseSizes(sizes.join(' ')); name=String(name||'').trim() || (G.L|| (zh=>zh))('我的 Marker','My marker');
     const list=loadCustom(), old=list.find(l=>l.name===name && l.sizes.join(',')===sizes.join(',') && (l.ref||[]).join(',')===(options.ref||[]).join(',')), lad={id:options.id||old?.id||'c_'+Date.now()+'_'+Math.random().toString(36).slice(2,6),name,sizes,ref:(options.ref||[]).filter(k=>sizes.includes(k)),custom:true,vendor:'Custom',updatedAt:Date.now()};
+    removedIds.delete(lad.id);
     custom=[...list.filter(l=>l.id!==lad.id),lad];persist();changed();return lad;
+  }
+  function deleteCustom(id) {
+    if(!id||!custom.some(l=>l.id===id))return false;
+    removedIds.add(id);
+    custom=custom.filter(l=>l.id!==id);
+    favIds=favIds.filter(x=>x!==id);
+    persist();changed();return true;
   }
   function importDefinitions(definitions) {
     // Validate the entire import before mutating the catalogue. A project may have an older
@@ -171,6 +182,7 @@
       const previous=staged.find(x=>x.id===l.id)||L.find(x=>x.id===l.id), same=staged.find(x=>signature(x)===signature(l));
       if(remap.has(l.id)&&signature(staged.find(x=>x.id===remap.get(l.id)))!==signature(l))throw new Error('Conflicting definitions in one marker file');
       const id=same?.id||(previous?'c_'+Date.now()+'_'+Math.random().toString(36).slice(2,9):l.id);
+      removedIds.delete(id);
       if(!same)staged.push({...l,id,custom:true,vendor:'Custom',updatedAt:Date.now()});
       remap.set(l.id,id);
     }
@@ -219,5 +231,5 @@
   }
   const LOADING_RE = /gapdh|actin|tubulin|vinculin|lamin|histone|h3\b|hsp90|pcna|cofilin|total protein|ponceau|内参/i;
 
-  G.ProteinLadders = { ready, flush:()=>writeQueue, custom:()=>JSON.parse(JSON.stringify(custom)), get persistent(){return durable||!!G.PrefStorage?.persistent;}, all, get, groups, ordered, favorites, setFavorites, isFavorite, toggleFavorite, label, saveCustom, parseSizes, parseImport, importDefinitions, suggest, LOADING_RE };
+  G.ProteinLadders = { ready, flush:()=>writeQueue, custom:()=>JSON.parse(JSON.stringify(custom)), get persistent(){return durable||!!G.PrefStorage?.persistent;}, all, get, groups, ordered, favorites, setFavorites, isFavorite, toggleFavorite, label, saveCustom, deleteCustom, parseSizes, parseImport, importDefinitions, suggest, LOADING_RE };
 })(window);

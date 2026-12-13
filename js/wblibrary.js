@@ -145,5 +145,20 @@
     if(G.PrefStorage.getItem(DEFAULT_PRESET)===pid)G.PrefStorage.removeItem(DEFAULT_PRESET);
     App.emit('preset');
   };
+  App.purgeDeletedLadder=lid=>{
+    if(!lid)return;
+    const list=App.presets();let touched=false;
+    list.forEach(p=>{
+      if(p.ladderId===lid){p.ladderId=null;touched=true;}
+      if(Array.isArray(p.ladders)&&p.ladders.some(l=>l.id===lid)){p.ladders=p.ladders.filter(l=>l.id!==lid);touched=true;}
+    });
+    if(touched){G.PrefStorage.setItem(PRESETS,JSON.stringify(list));App.emit('preset');}
+    if(App.prefLadder===lid){App.prefLadder=null;G.PrefStorage.removeItem('blotfig.ladder');}
+    if(App.S){
+      let sTouched=false;
+      App.S.blots.forEach(b=>{if(b.ladderId===lid){b.ladderId=null;sTouched=true;}});
+      if(sTouched)App.commit();
+    }
+  };
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&App.S)App.saveDraft();});
 })(window);
