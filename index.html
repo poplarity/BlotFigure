@@ -102,7 +102,7 @@
           <p class="lead" data-en-html="Check that each <b>blue box</b> in the middle encloses one membrane strip, then choose how samples are arranged before generating protein boxes.">先核对中间图上的<b>蓝框</b>是否刚好框住每条膜，再在下方选定样本排布方式后生成蛋白框。</p>
           <div id="pieceList"></div>
           <details class="adv"><summary data-en="Strip box editing gestures">膜条蓝框调整手势</summary>
-            <ul class="howto"><li data-en-html="<b>Drag a box</b>: move"><b>拖动蓝框</b>：移动</li><li data-en-html="<b>Drag an edge or corner</b>: resize"><b>拖边、角</b>：改大小</li><li data-en-html="<b>Drag the ↻ above</b>: rotate"><b>拖上方的 ↻</b>：旋转</li><li data-en-html="<b>Drag on empty space</b>: add one"><b>在空白处拖出</b>：加一条</li><li data-en-html="<b>Select + Delete</b>: remove"><b>选中后 Delete</b>：删掉</li></ul>
+            <ul class="howto"><li data-en-html="<b>Top &quot;Pan&quot; tool (or hold Space)</b>: left-drag view"><b>顶部切「抓手」（或按住空格）</b>：左键平移画面</li><li data-en-html="<b>Drag a box</b>: move"><b>拖动蓝框</b>：移动</li><li data-en-html="<b>Drag an edge or corner</b>: resize"><b>拖边、角</b>：改大小</li><li data-en-html="<b>Drag the ↻ above</b>: rotate"><b>拖上方的 ↻</b>：旋转</li><li data-en-html="<b>&quot;Box&quot; tool on empty space</b>: draw new"><b>「框选」下空白处拖出</b>：新画一条</li><li data-en-html="<b>Select + Delete</b>: remove"><b>选中后 Delete</b>：删掉</li></ul>
           </details>
           <div class="strip-layout-guide">
             <div class="sub-title" data-en="Sample layout on each strip">每条膜上的样本排布</div>
@@ -345,7 +345,11 @@
         <span class="flex"></span>
         <span id="boxDimensions" class="box-dimensions hidden"></span>
         <button class="btn sm ghost unify-h-btn hidden" id="btnUnifyHeightStage" title="把各蛋白框统一为相同原图裁切高度（不拉伸像素）" data-en-title="Unify source-pixel crop height across protein boxes (no pixel stretching)" data-en="Unify crop height">统一裁切高度</button>
-        <button class="btn sm ghost" id="fitFull" title="整张膜（滚轮缩放，空格或右键拖动平移）" data-en-title="Whole membrane (wheel zooms; Space or right-drag pans)" data-en="Fit">全图</button>
+        <div class="seg raw-drag-seg hidden" id="rawDragMode" role="group" aria-label="左键拖动方式" data-en-aria-label="Left-drag mode">
+          <button type="button" id="btnRawBox" class="on" aria-pressed="true" title="框选模式（快捷键 V）：左键调整框，在空白处左键拖动可框选或新画框" data-en-title="Box / Select (V): left-drag boxes to edit, or drag on empty space to box-select / draw"><svg class="raw-tool-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="2.2" width="9.2" height="9.2" rx="1.5" stroke-dasharray="2.3 1.9"/><path d="M10.2 10.2 14 11.6l-1.7.8-.8 1.7z" fill="currentColor" stroke-width="1.1"/></svg><span class="raw-tool-lbl" data-en="Box">框选</span></button>
+          <button type="button" id="btnRawPan" aria-pressed="false" title="抓手模式（快捷键 H，或临时按住空格）：左键拖动任意位置平移视图" data-en-title="Hand / Pan (H, or hold Space): left-drag anywhere to pan view"><svg class="raw-tool-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 7.5V3.4a1.1 1.1 0 0 1 2.2 0v3.8m0-.4V2.8a1.1 1.1 0 0 1 2.2 0v4.4m0-.2V3.8a1.1 1.1 0 0 1 2.2 0v5.7a4.3 4.3 0 0 1-4.3 4.3H7.4a4.2 4.2 0 0 1-3.6-2L2.3 9.3a1.1 1.1 0 0 1 1.8-1.2l1.1 1.2V4.7a1.1 1.1 0 0 1 2.2 0"/></svg><span class="raw-tool-lbl" data-en="Pan">抓手</span></button>
+        </div>
+        <button class="btn sm ghost" id="fitFull" title="整张膜（滚轮缩放，选「抓手」或按住空格可左键平移）" data-en-title="Whole membrane (wheel zooms; choose Pan or hold Space to left-drag)" data-en="Fit">全图</button>
         <button class="btn sm ghost" id="fitSel" title="放大到选中的那一行的框" data-en-title="Zoom to the selected row's boxes" data-en="Selected">选中行</button>
         <span class="zoomlabel" id="zoomLabel"></span>
       </div>

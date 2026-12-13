@@ -19,7 +19,25 @@
   const L = G.L || (zh => zh);
   const cv = document.getElementById('editor'), box = document.getElementById('editorBox'), ctx = cv.getContext('2d');
   const view = { s: 1, ox: 0, oy: 0 };
-  let dpr = 1, drag = null, hover = null, spaceDown = false, fitted = null;
+  let dpr = 1, drag = null, hover = null, spaceDown = false, panTool = false, fitted = null;
+  const isPanActive = () => spaceDown || panTool;
+  function syncDragToolUI() {
+    const grp = document.getElementById('rawDragMode');
+    if (!grp) return;
+    grp.classList.toggle('hidden', !App.S);
+    const panOn = isPanActive();
+    const btnBox = document.getElementById('btnRawBox'), btnPan = document.getElementById('btnRawPan');
+    if (btnBox) { btnBox.classList.toggle('on', !panOn); btnBox.setAttribute('aria-pressed', String(!panOn)); }
+    if (btnPan) { btnPan.classList.toggle('on', panOn); btnPan.setAttribute('aria-pressed', String(panOn)); }
+  }
+  function setPanMode(on) {
+    const next = !!on;
+    if (next && (App.mode === 'addrow' || App.mode === 'align')) App.setMode(null);
+    panTool = next;
+    syncDragToolUI();
+    if (!drag) cv.style.cursor = isPanActive() ? 'grab' : cursorFor(hover);
+    draw();
+  }
   const COLORS = ['#2f6feb', '#d6336c', '#0ca678', '#f08c00', '#7048e8', '#1098ad', '#e8590c', '#5c940d'];
   App.rowColor = row => COLORS[App.S.rows.indexOf(row) % COLORS.length];
   const toImg = (sx, sy) => ({ x: (sx - view.ox) / view.s, y: (sy - view.oy) / view.s });
@@ -179,6 +197,7 @@
   function draw() {
     const w = cv.width / dpr, h = cv.height / dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+    syncDragToolUI();
     if (!App.S) { G.UI?.syncBoxFloatBar?.(); return; }
     const rec = curImage(); if (!rec) { G.UI?.syncBoxFloatBar?.(); return; }
     const b = App.blot(App.viewBlot);
@@ -724,9 +743,8 @@
   function alignEnd() { alignCommit(); align = null; }
   const alignLater = () => { clearTimeout(align.timer); align.timer = setTimeout(alignCommit, 450); };
 
-  function hitTest(sx, sy) {
+  function rawHitTest(sx, sy) {
     const b = App.blot(App.viewBlot); if (!b) return { type: 'pan' };
-    if (spaceDown) return { type: 'pan' };
     const p = toImg(sx, sy), tol = 6 / view.s;
     if (App.mode === 'align') return aligning(curImage()) ? { type: 'align', p } : { type: 'pan', p };
     if (App.mode === 'marks') {
@@ -770,6 +788,11 @@
     }
     return { type: 'pan', p };
   }
+  function hitTest(sx, sy) {
+    const b = App.blot(App.viewBlot); if (!b) return { type: 'pan' };
+    if (isPanActive()) return { type: 'pan', p: toImg(sx, sy) };
+    return rawHitTest(sx, sy);
+  }
   function intersects(poly,a,b){
     const rect=[[Math.min(a.x,b.x),Math.min(a.y,b.y)],[Math.max(a.x,b.x),Math.min(a.y,b.y)],[Math.max(a.x,b.x),Math.max(a.y,b.y)],[Math.min(a.x,b.x),Math.max(a.y,b.y)]];
     const axes=[[1,0],[0,1],...poly.map((p,i)=>{const q=poly[(i+1)%poly.length];return[-(q[1]-p[1]),q[0]-p[0]];})];
@@ -781,17 +804,22 @@
     App.selectBoxes(ids);
   }
   const CURSORS = { nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize' };
-  const cursorFor = h => (!h ? 'default' : h.type === 'resize' || h.type === 'pcsize' ? CURSORS[h.k] : h.type === 'mark' ? 'ns-resize' : h.type === 'lane' || h.type === 'pcdiv' || h.type === 'pcdivw' ? 'ew-resize'
+  const cursorFor = h => (isPanActive() ? 'grab' : !h ? 'default' : h.type === 'resize' || h.type === 'pcsize' ? CURSORS[h.k] : h.type === 'mark' ? 'ns-resize' : h.type === 'lane' || h.type === 'pcdiv' || h.type === 'pcdivw' ? 'ew-resize'
     : h.type === 'move' || h.type === 'align' || h.type === 'pcmove' ? 'move' : h.type === 'lanechip' || h.type === 'pcrot' || h.type === 'rotate' || h.type === 'pcdivdel' || h.type === 'pcdivadd' || h.type === 'pcsegcol' ? 'pointer'
-    : h.type === 'newmark' || h.type === 'mode' || h.type === 'pcnew' ? 'crosshair' : App.mode ? 'crosshair' : 'grab');
+    : h.type === 'newmark' || h.type === 'mode' || h.type === 'pcnew' ? 'crosshair' : App.mode ? 'crosshair' : h.type === 'pan' ? 'crosshair' : 'grab');
 
   cv.addEventListener('mousedown', e => {
     if (!App.S) return;
     box.focus({ preventScroll: true });
     const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top, p = toImg(sx, sy);
     const b = App.blot(App.viewBlot);
-    // the right or middle button always pans (the left one is busy with boxes)
+    // the right or middle button always pans (the left one pans in Hand/Pan mode or while Space is held)
     if (e.button === 1 || e.button === 2) { drag = { h: { type: 'pan' }, sx, sy, p0: p, view0: Object.assign({}, view), moved: false, button: e.button }; cv.style.cursor = 'grabbing'; e.preventDefault(); return; }
+    if (e.button === 0 && isPanActive()) {
+      const under = !spaceDown ? rawHitTest(sx, sy) : null;
+      drag = { h: { type: 'pan', under }, sx, sy, p0: p, view0: Object.assign({}, view), moved: false, button: 0, panModeClick: !spaceDown };
+      cv.style.cursor = 'grabbing'; e.preventDefault(); return;
+    }
     if (App.mode === 'addrow') {
       // anywhere on the picture: the frame (its tilt) of the nearest piece
       const hit = App.pieceAt(b, p.x, p.y);
@@ -801,11 +829,11 @@
       return;
     }
     const h = hitTest(sx, sy);
-    if(!App.mode&&!spaceDown&&(e.shiftKey||e.ctrlKey||e.metaKey)&&h.row){
+    if(!App.mode&&!isPanActive()&&(e.shiftKey||e.ctrlKey||e.metaKey)&&h.row){
       const ids=new Set(App.boxSelection().map(x=>App.boxId(x.sg))),id=App.boxId(h.sg);
       if(ids.has(id))ids.delete(id);else ids.add(id);App.selectBoxes(ids);G.UI.focusProtein();App.emit('select');e.preventDefault();return;
     }
-    if(!App.mode&&!spaceDown&&h.type==='pan'){
+    if(!App.mode&&!isPanActive()&&h.type==='pan'){
       const original=App.boxSelection().map(x=>App.boxId(x.sg));
       drag={h:{type:'marquee'},sx,sy,p0:p,base:e.shiftKey||e.ctrlKey||e.metaKey?original:[],original,moved:false};
       cv.style.cursor='crosshair';e.preventDefault();return;
@@ -988,7 +1016,24 @@
       return;
     }
     if (/^pc/.test(d.h.type)) { if (pedit) pieceDrop(d); draw(); if (G.UI.piecesChanged) G.UI.piecesChanged(); return; }
-    if (d.h.type === 'pan' && !d.moved && !d.button) { App.selRow = null; App.selSeg = null; App.selLane = null; App.selMark = null; App.emit('select'); }
+    if (d.h.type === 'pan' && !d.moved && !d.button) {
+      if (d.panModeClick && d.h.under) {
+        const u = d.h.under;
+        if (editing() && u.pc) {
+          pedit.sel = u.pc.id; App.selPiece = u.pc.id;
+          if (G.UI?.syncPieceSplitInputs) G.UI.syncPieceSplitInputs();
+          draw();
+        } else if (!App.mode && u.row) {
+          App.selectedBoxes.clear(); G.UI.focusProtein();
+          App.selRow = u.row.id; App.selSeg = App.boxId(u.sg); App.selLane = null;
+          App.emit('select'); draw();
+        } else if (!App.mode) {
+          App.selRow = null; App.selSeg = null; App.selLane = null; App.selectedBoxes.clear(); App.emit('select');
+        }
+      } else {
+        App.selRow = null; App.selSeg = null; App.selLane = null; App.selMark = null; App.emit('select');
+      }
+    }
     if (d.h.type === 'mark') {
       if (d.moved || d.added) { App.commit(); if (d.added && !d.moved) G.UI.toast(L(`已加 ${fmtK(d.mark.kda)} kDa 刻度（对准了吗？不对就拖一下）`, `${fmtK(d.mark.kda)} kDa tick added (on the band? If not, drag it)`)); }
       else if (d.mark) G.UI.markPicker(App.blot(App.viewBlot), d.h.pc, d.mark, e.clientX, e.clientY, false, d.was);
@@ -1021,9 +1066,28 @@
     view.ox = sx - (sx - view.ox) * ns / view.s; view.oy = sy - (sy - view.oy) * ns / view.s; view.s = ns;
     draw();
   }, { passive: false });
-  // space = pan (not on form fields, buttons and links, where Space types or presses)
-  window.addEventListener('keydown', e => { if (e.code === 'Space' && !/^(input|textarea|select|button|summary|a)$/i.test(e.target.tagName || '')) { spaceDown = true; if (e.target === box) e.preventDefault(); } });
-  window.addEventListener('keyup', e => { if (e.code === 'Space') spaceDown = false; });
+  // space = temporary pan; H = Hand/Pan mode, V = Box/Select mode (not on form fields, buttons, dialogs or inline editors)
+  document.getElementById('btnRawBox')?.addEventListener('click', () => setPanMode(false));
+  document.getElementById('btnRawPan')?.addEventListener('click', () => setPanMode(true));
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space' && !/^(input|textarea|select|button|summary|a)$/i.test(e.target.tagName || '')) {
+      spaceDown = true; syncDragToolUI();
+      if (!drag) cv.style.cursor = 'grab';
+      if (e.target === box) e.preventDefault();
+      return;
+    }
+    if (!App.S || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (/^(input|textarea|select)$/i.test(e.target.tagName || '') || e.target.isContentEditable) return;
+    if (document.body.classList.contains('quant-mode') || document.body.classList.contains('gallery-mode')) return;
+    if (document.querySelector('.dlg:not(.hidden), #floatEd:not(.hidden), #floatTa:not(.hidden)')) return;
+    const k = (e.key || '').toLowerCase();
+    if (k === 'h') { setPanMode(true); e.preventDefault(); }
+    else if (k === 'v') { setPanMode(false); e.preventDefault(); }
+  });
+  window.addEventListener('keyup', e => {
+    if (e.code === 'Space') { spaceDown = false; syncDragToolUI(); if (!drag) cv.style.cursor = cursorFor(hover); }
+  });
+  window.addEventListener('blur', () => { if (spaceDown) { spaceDown = false; syncDragToolUI(); } });
   // keys only when the image area has focus: a selected lane moves / goes; else the selected box's lanes
   // move together (Alt: their spacing), ↑↓ moves the row, Delete removes it
   box.addEventListener('keydown', e => {
@@ -1094,7 +1158,8 @@
   let resizeFrame=0;
   new ResizeObserver(()=>{if(!resizeFrame)resizeFrame=requestAnimationFrame(()=>{resizeFrame=0;resize();});}).observe(box);
   App.on(w => {
-    if (w === 'loaded') { document.getElementById('dropHint').classList.add('hidden'); fitted = null; resize(); }
+    if (w === 'empty') { panTool = false; syncDragToolUI(); }
+    if (w === 'loaded') { panTool = false; document.getElementById('dropHint').classList.add('hidden'); fitted = null; resize(); syncDragToolUI(); }
     else if (fitted !== App.viewBlot && App.S) fitFull();
     else { syncPiecesIfClean(); draw(); }
   });
@@ -1173,6 +1238,6 @@
     };
   }
   const probeCapsules = () => lastCapsules.slice();
-  G.View = { draw, fitFull, fitRow, fitPiece, resize, curImage, dispCanvas, probe, probeMarks, probePieces, probeDivider, probePieceSegments, probeCapsules, selectedBoxScreenRect, selectPiece: id => { if (pedit) pedit.sel = id; App.selPiece = id; draw(); }, scrOf, toScr, probeScale: () => view.s, hitAt: hitTest, alignStart, alignEnd,
+  G.View = { draw, fitFull, fitRow, fitPiece, resize, curImage, dispCanvas, probe, probeMarks, probePieces, probeDivider, probePieceSegments, probeCapsules, selectedBoxScreenRect, selectPiece: id => { if (pedit) pedit.sel = id; App.selPiece = id; draw(); }, scrOf, toScr, probeScale: () => view.s, probeView: () => ({ s: view.s, ox: view.ox, oy: view.oy, panMode: panTool }), setPanMode, isPanMode: () => panTool, hitAt: hitTest, alignStart, alignEnd,
     alignLive: () => align && Object.assign({}, align.T), piecesStart, piecesEnd, piecesDirty: () => !!pedit?.changed, piecesSel: () => pedit && pedit.pcs.find(p => p.id === pedit.sel) };
 })(window);

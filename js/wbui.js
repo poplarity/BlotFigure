@@ -65,6 +65,7 @@
     if (App.mode === 'align' && m !== 'align') G.View.alignEnd();
     if (App.mode === 'pieces' && m !== 'pieces') G.View.piecesEnd(false);
     App.mode = m;
+    if (m === 'addrow' || m === 'align' || m === 'marks') G.View?.setPanMode?.(false);
     if(m){App.selectedBoxes.clear();G.NoteUI?.suspend?.();}
     $('preview')?.classList.toggle('arming-arrow', m === 'arrow');
     // the figure's banner for figure modes, the membrane view's banner for clicks on the membrane

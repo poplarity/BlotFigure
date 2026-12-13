@@ -124,15 +124,26 @@ body:not(.gallery-mode) #rawCol > .col-head {
   background: rgba(255,255,255,.95); border: 1px solid var(--line-strong); border-radius: 9px;
   box-shadow: 0 2px 10px rgba(16,24,40,.06); backdrop-filter: blur(10px);
 }
-body:not(.gallery-mode) #rawCol > .col-head #viewBlot { flex: 0 0 auto; width: auto; max-width: none; height: 26px; padding: 0 20px 0 7px; font-size: 11.5px; margin-right: 2px; }
-body:not(.gallery-mode) #rawCol > .col-head #imgTabs { flex: 1 1 auto; min-width: 60px; padding: 2px; gap: 1px; scrollbar-width: none; }
-body:not(.gallery-mode) #rawCol > .col-head #imgTabs button { padding: 3px 7px; font-size: 11.5px; }
+body:not(.gallery-mode) #rawCol > .col-head #viewBlot { flex: 0 1 auto; width: auto; max-width: 106px; height: 26px; padding: 0 20px 0 7px; font-size: 11.5px; margin-right: 2px; overflow: hidden; text-overflow: ellipsis; }
+body:not(.gallery-mode) #rawCol > .col-head #imgTabs { flex: 0 1 auto; min-width: 54px; overflow-x: auto; padding: 2px; gap: 1px; scrollbar-width: none; }
+body:not(.gallery-mode) #rawCol > .col-head #imgTabs button { padding: 3px 7px; font-size: 11.5px; white-space: nowrap; }
 body:not(.gallery-mode) #rawCol > .col-head #imgTabs::-webkit-scrollbar { display: none; }
+body:not(.gallery-mode) #rawCol > .col-head .raw-drag-seg { flex: none; padding: 2px; gap: 1px; border-radius: 7px; }
+body:not(.gallery-mode) #rawCol > .col-head .raw-drag-seg.hidden { display: none !important; }
+body:not(.gallery-mode) #rawCol > .col-head .raw-drag-seg button { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 7px; font-size: 11.5px; border-radius: 5px; white-space: nowrap; }
+body:not(.gallery-mode) #rawCol > .col-head .raw-drag-seg button.on { color: var(--accent-dk); box-shadow: 0 1px 2px rgba(16,24,40,.1), inset 0 0 0 1px rgba(47,111,235,.22); }
+body:not(.gallery-mode) #rawCol > .col-head .raw-tool-ico { flex: none; }
 body:not(.gallery-mode) #rawCol > .col-head .btn.sm { padding: 3px 6px; font-size: 11.5px; height: 25px; flex: none; }
-body:not(.gallery-mode) #rawCol > .col-head #zoomLabel { width: auto; min-width: 32px; font-size: 11px; }
-@media (max-width: 1150px) {
-  body:not(.gallery-mode) #rawCol > .col-head #btnUnifyHeightStage,
+body:not(.gallery-mode) #rawCol > .col-head #zoomLabel { width: auto; min-width: 30px; font-size: 11px; flex: none; }
+@media (max-width: 1480px) {
   body:not(.gallery-mode) #rawCol > .col-head #boxDimensions { display: none !important; }
+}
+@media (max-width: 1380px) {
+  body:not(.gallery-mode) #rawCol > .col-head #btnUnifyHeightStage { display: none !important; }
+}
+@media (max-width: 1150px) {
+  body:not(.gallery-mode) #rawCol > .col-head .raw-tool-lbl { display: none !important; }
+  body:not(.gallery-mode) #rawCol > .col-head .raw-drag-seg button { padding: 0 5px; }
 }
 body:not(.gallery-mode) #rawCol > #levelBar {
   margin: 6px 12px 0; padding: 5px 10px;

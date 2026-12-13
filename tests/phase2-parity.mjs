@@ -450,6 +450,138 @@ export async function phase2Checks(browser, base) {
       assert(afterReload.emptyOverflow <= 1 && afterReload.feOverflow <= 1 && afterReload.entryOverflow <= 1);
     });
 
+    await check('Step 2 & Step 3 left-click Hand/Pan tool (#btnRawPan / H) pans anywhere while Box/Select (#btnRawBox / V) keeps drawing & marquee', async () => {
+      await page.evaluate(async () => {
+        PrefStorage.setItem('blotfig.tour', '1');
+        await UI.addFiles(WBDemo.files(WBDemo.cutSession()));
+        BApp.S.step = 2;
+        await BApp.ensurePrepared();
+        UI.openStep(2);
+      });
+      await page.waitForSelector('#rawDragMode:not(.hidden) #btnRawPan');
+
+      // Step 2: switch to Pan (#btnRawPan), left-drag right over Strip A -> pans view without moving Strip A!
+      await page.click('#btnRawPan');
+      const s2Before = await page.evaluate(() => {
+        const cv = document.getElementById('editor').getBoundingClientRect();
+        const pcs = View.probePieces();
+        return {
+          v0: View.probeView(),
+          stripA: { x: cv.left + pcs[0].c.x, y: cv.top + pcs[0].c.y },
+          stripBId: pcs[1].id,
+          count: pcs.length
+        };
+      });
+      assert.equal(s2Before.v0.panMode, true);
+      await page.mouse.move(s2Before.stripA.x, s2Before.stripA.y);
+      await page.mouse.down();
+      await page.mouse.move(s2Before.stripA.x + 60, s2Before.stripA.y + 35, { steps: 6 });
+      await page.mouse.up();
+      const s2AfterPan = await page.evaluate(() => ({
+        v1: View.probeView(),
+        dirty: View.piecesDirty(),
+        count: View.probePieces().length
+      }));
+      assert(Math.abs(s2AfterPan.v1.ox - (s2Before.v0.ox + 60)) <= 2, 'Step 2 left-drag in Pan mode must pan ox');
+      assert(Math.abs(s2AfterPan.v1.oy - (s2Before.v0.oy + 35)) <= 2, 'Step 2 left-drag in Pan mode must pan oy');
+      assert.equal(s2AfterPan.dirty, false, 'Step 2 Pan drag over Strip A must not move or dirty strip outlines');
+
+      // Stationary click on Strip B while still in Pan mode selects Strip B cleanly without dirtying
+      const stripBPt = await page.evaluate(id => {
+        const cv = document.getElementById('editor').getBoundingClientRect();
+        const p = View.probePieces().find(x => x.id === id);
+        return { x: cv.left + p.c.x, y: cv.top + p.c.y };
+      }, s2Before.stripBId);
+      await page.mouse.click(stripBPt.x, stripBPt.y);
+      const s2ClickSel = await page.evaluate(() => ({ sel: View.piecesSel()?.id, dirty: View.piecesDirty() }));
+      assert.equal(s2ClickSel.sel, s2Before.stripBId);
+      assert.equal(s2ClickSel.dirty, false);
+
+      // Switch back to Box (#btnRawBox) in Step 2 -> left-drag on empty space still draws a new blue strip box!
+      await page.click('#btnRawBox');
+      const emptyS2 = await page.evaluate(() => {
+        View.fitFull();
+        const cv = document.getElementById('editor').getBoundingClientRect();
+        return { x0: cv.left + 12, y0: cv.top + cv.height - 54, x1: cv.left + 96, y1: cv.top + cv.height - 16 };
+      });
+      await page.mouse.move(emptyS2.x0, emptyS2.y0);
+      await page.mouse.down();
+      await page.mouse.move(emptyS2.x1, emptyS2.y1, { steps: 6 });
+      await page.mouse.up();
+      assert.equal(await page.evaluate(() => View.probePieces().length), s2Before.count + 1, 'Step 2 Box mode still draws new strip box');
+
+      // Advance to Step 3 with clean automatic strips & boxes
+      await page.evaluate(() => {
+        View.piecesEnd(false);
+        BApp.makeBoxes();
+        BApp.S.step = 3;
+        BApp.selRow = null;
+        BApp.selectedBoxes.clear();
+        BApp.commit();
+        UI.openStep(3);
+        View.fitFull();
+      });
+
+      // Step 3: press 'h' to activate Hand/Pan mode -> left-drag right over Protein Box 0 pans view without moving box or marquee-selecting!
+      await page.locator('#editorBox').focus();
+      await page.keyboard.press('h');
+      const s3Before = await page.evaluate(() => {
+        const cv = document.getElementById('editor').getBoundingClientRect();
+        const r0 = BApp.S.rows[0], h0 = View.probe(r0, r0.segs[0]).handles;
+        return {
+          v0: View.probeView(),
+          rowsSnap: JSON.stringify(BApp.S.rows),
+          boxCenter: { x: cv.left + (h0.nw[0] + h0.se[0]) / 2, y: cv.top + (h0.nw[1] + h0.se[1]) / 2 },
+          r1Id: BApp.S.rows[1].id
+        };
+      });
+      assert.equal(s3Before.v0.panMode, true);
+      await page.mouse.move(s3Before.boxCenter.x, s3Before.boxCenter.y);
+      await page.mouse.down();
+      await page.mouse.move(s3Before.boxCenter.x - 50, s3Before.boxCenter.y + 40, { steps: 6 });
+      await page.mouse.up();
+      const s3AfterPan = await page.evaluate(() => ({
+        v1: View.probeView(),
+        rowsSnap: JSON.stringify(BApp.S.rows),
+        multiCount: BApp.boxSelection().length
+      }));
+      assert(Math.abs(s3AfterPan.v1.ox - (s3Before.v0.ox - 50)) <= 2, 'Step 3 left-drag in Pan mode must pan ox');
+      assert(Math.abs(s3AfterPan.v1.oy - (s3Before.v0.oy + 40)) <= 2, 'Step 3 left-drag in Pan mode must pan oy');
+      assert.equal(s3AfterPan.rowsSnap, s3Before.rowsSnap, 'Step 3 Pan drag over protein box must not alter box coordinates');
+      assert.equal(s3AfterPan.multiCount, 0);
+
+      // Stationary click on Row 1 while in Pan mode selects Row 1 without moving it
+      const r1Pt = await page.evaluate(id => {
+        const cv = document.getElementById('editor').getBoundingClientRect();
+        const r = BApp.row(id), h = View.probe(r, r.segs[0]).handles;
+        return { x: cv.left + (h.nw[0] + h.se[0]) / 2, y: cv.top + (h.nw[1] + h.se[1]) / 2 };
+      }, s3Before.r1Id);
+      await page.mouse.click(r1Pt.x, r1Pt.y);
+      assert.equal(await page.evaluate(() => BApp.selRow), s3Before.r1Id);
+
+      // Press 'v' to return to Box/Select mode -> left-drag marquee across Row 0 & Row 1 multi-selects >= 2 boxes!
+      await page.keyboard.press('v');
+      const mRect = await page.evaluate(() => {
+        BApp.selRow = null; BApp.selectedBoxes.clear(); BApp.emit('select'); View.fitFull();
+        const cv = document.getElementById('editor').getBoundingClientRect();
+        const h0 = View.probe(BApp.S.rows[0], BApp.S.rows[0].segs[0]).handles;
+        const h1 = View.probe(BApp.S.rows[1], BApp.S.rows[1].segs[0]).handles;
+        return {
+          panMode: View.probeView().panMode,
+          x0: cv.left + Math.min(h0.nw[0], h1.nw[0]) - 14,
+          y0: cv.top + Math.min(h0.nw[1], h1.nw[1]) - 14,
+          x1: cv.left + Math.max(h0.se[0], h1.se[0]) + 14,
+          y1: cv.top + Math.max(h0.se[1], h1.se[1]) + 10
+        };
+      });
+      assert.equal(mRect.panMode, false);
+      await page.mouse.move(mRect.x0, mRect.y0);
+      await page.mouse.down();
+      await page.mouse.move(mRect.x1, mRect.y1, { steps: 8 });
+      await page.mouse.up();
+      assert(await page.evaluate(() => BApp.boxSelection().length >= 2), 'Step 3 Box mode left-drag marquee must select multiple boxes');
+    });
+
     assert.equal(pageErrors.length, 0, 'unexpected page errors: ' + pageErrors.join(' | '));
   } finally {
     await ctx.close();
