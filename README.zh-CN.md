@@ -2,11 +2,11 @@
 
 # BlotFigure
 
-> **v0.15.0：** 成图后可进入定量工作台，编辑固定尺寸定量框、统一选择内参、实时预览并导出定量图；条件名支持左右与对齐，蛋白框显示源像素宽高。原五步流程和独立曝光保持不变，见[导出与定量说明](#导出)。
+> **v0.16.0：** 自动识别膜内分隔 Marker 并按逐膜条分段并列排版，支持一键统一裁切框高、原图框选/抓手切换、常用蛋白词库与整套组合复用；局部放大框支持右/列底/左停靠与成图直接拖拽，直接内存画布合成根治苹果浏览器导出缺图，新增有效清晰度大白话引导与一键改导 PPT、新实验默认预设、可视化自定义 Marker 构建/删除、泳道名手动换行、跳过 Marker 编号，定量支持按列独立内参及过曝/弱带照常出数与统计开关。原五步流程和独立曝光保持不变，见[导出与定量说明](#导出)。
 
 **把一次 Western blot 实验的原始图片做成可投稿的成图 —— 在浏览器里完成，离线可用。**
 
-[**下载单文件 HTML**](https://github.com/poplarity/BlotFigure/releases/download/v0.15.0/BlotFigure-v0.15.0.html) · [在线使用](https://poplarity.github.io/BlotFigure/) · [English](README.md)
+[**下载单文件 HTML**](https://github.com/poplarity/BlotFigure/releases/download/v0.16.0/BlotFigure-v0.16.0.html) · [在线使用](https://poplarity.github.io/BlotFigure/) · [English](README.md)
 
 [![CI](https://github.com/poplarity/BlotFigure/actions/workflows/ci.yml/badge.svg)](https://github.com/poplarity/BlotFigure/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -19,13 +19,13 @@
 
 **只需下载一个文件，用浏览器打开就能做图。不用安装、不用解压，也不用注册 GitHub。**
 
-1. **[点击下载 BlotFigure-v0.15.0.html](https://github.com/poplarity/BlotFigure/releases/download/v0.15.0/BlotFigure-v0.15.0.html)**，约 1.1 MB，保存到桌面或"下载"文件夹。
+1. **[点击下载 BlotFigure-v0.16.0.html](https://github.com/poplarity/BlotFigure/releases/download/v0.16.0/BlotFigure-v0.16.0.html)**，约 1.4 MB，保存到桌面或"下载"文件夹。
 2. **双击刚下载的文件。** 它会在浏览器中打开；如果打开的是记事本等软件，右键文件 → **打开方式** → 选择 Firefox、Chrome、Edge 或 Safari。
 3. **把一次实验的全部图片拖进去**：每张膜的各次曝光，加上一张看得见 Marker 的图（白光图，或白光 + 化学发光的复合图）。然后按左边的 5 步走，最后点 **导出 PNG**。
 
 这一个 HTML 文件已经包含完整界面和处理功能。保存后可以断网使用，也可以把同一个文件直接发给同事。
 
-**认准文件名：** 下载的是 **BlotFigure-v0.15.0.html**，不是仓库里的 **index.html**，也不是 **Source code (zip)** 或 **Source code (tar.gz)**。如果进入了[版本下载页](https://github.com/poplarity/BlotFigure/releases/latest)，展开 **Assets（附件）**，只点结尾为 **.html** 的文件即可。
+**认准文件名：** 下载的是 **BlotFigure-v0.16.0.html**，不是仓库里的 **index.html**，也不是 **Source code (zip)** 或 **Source code (tar.gz)**。如果进入了[版本下载页](https://github.com/poplarity/BlotFigure/releases/latest)，展开 **Assets（附件）**，只点结尾为 **.html** 的文件即可。
 
 **下次接着做：** 关闭前点 **文件 → 保存项目**（Ctrl+S）。得到的 **.blotfig** 项目文件包含全部图片和所有调整，下次用 BlotFigure 打开即可继续，换电脑也行。
 
@@ -66,7 +66,7 @@
 - **框可以放在任何位置**：缩放、移动、倾斜，框住哪里成图就显示哪里。泳道和 GelFigure 一样：把首尾两条泳道线拖到泳道上，中间的自动均匀排开。
 - **用鼠标排版**：上下拖行调顺序，左右拖对齐剪开的膜条的泳道；落在另一行上也只排序，不会拼接。
 - **一张 WB 图内分列**：每列分别填写标题（上方或下方）、泳道名称、范围和条件。拖动区域到另一列，或在名称旁 ⋯ 中选择；曝光、亮度保持独立。默认顶部对齐，可选按行对齐、调整间距。
-- **Marker 手动标，点几下就好**：选一次型号（40 种预染 Marker，含参考带），只标看得见的条带；1 条能显示刻度，2 条以上才估算其他分子量。
+- **Marker 手动标，点几下就好**：选一次型号（48 种内置蛋白 Marker，支持按货号搜索与星标置顶），只标看得见的条带；1 条能显示刻度，2 条以上才估算其他分子量。
 - **在成图上直接编辑**：点泳道名、蛋白名直接输入，回车跳下一个；分组横线、+/− 条件行、自动标分子量的目标条带箭头、IP / Input 分组或 (Ub)n 拖尾的行旁括号、`*` / `#` / `†` 标记。
 - **Marker 字号和显示**：所有区域统一字号，固定短刻度对准原位置；用实际字形高度检查重叠，不延长或错列。可统一适配字号，或隐藏次要数字，校准点仍保留。
 - **Excel 条件表**：第一格条件名，后面每格对应一条显示的泳道；支持追加、替换本列，保留空格和时间/剂量文字。Shift+点击成图格子可编辑任意值。第 5 步的条件名称设置可逐行选择左侧/右侧及左对齐/居中/右对齐，同侧名称共享对齐列，泳道里的值不移动；多列分别设置。侧边括号支持竖排文字与直线。
@@ -142,7 +142,7 @@
 
 ## 版本
 
-当前版本 **0.15.0**：新增成图后定量工作台、逐蛋白固定尺寸定量框及局部背景、全图明确选择内参、实时散点/柱形图与可追溯导出。条件名称支持左右位置/对齐，裁切框显示源像素尺寸；保留五步成图、桌面文字编辑与独立曝光。详见[更新记录](CHANGELOG.md)。
+当前版本 **0.16.0**：支持膜内多处分隔 Marker 自动识别与逐膜条分段并列排版、按需一键统一裁切框高、原图框选/抓手切换、常用蛋白词库与整套组合复用、桌面界面精简焕新；支持局部放大框右/列底/左侧停靠与直接拖拽、直接内存画布合成导出（根治苹果浏览器缺图）、有效清晰度大白话提示与一键改导 PPT、新实验默认预设、可视化自定义 Marker 构建/删除、泳道名手动换行、跳过 Marker 从 1 编号，以及定量工作台按列独立内参和过曝/极弱条带照常出数提醒。保留五步成图与独立曝光。详见[更新记录](CHANGELOG.md)。
 
 ## 隐私
 
@@ -233,7 +233,7 @@ BlotFigure 帮你符合规范，但**遵守期刊规定的责任仍在你自己*
 
 ## 内置 Marker
 
-**40 种预染蛋白 Marker**（kDa，表观分子量）：Bio-Rad Precision Plus（Dual Color、All Blue、Kaleidoscope、Dual Xtra）· Thermo / Invitrogen（PageRuler、PageRuler Plus、Spectra、Novex Sharp、SeeBlue Plus2、MagicMark XP）· NEB · Abcam · GenScript · Amersham · LI-COR · 翌圣 · 雅酶 · 碧云天 · 全式金 · 索莱宝 · 生工 · 天根 · 诺唯赞。条带大小和参考带与 GelFigure 共用同一份列表；[`docs/ladders.md`](docs/ladders.md) 列出了每一种的货号。预染 Marker 的数值在 Tris-glycine 体系下标定，换胶浓度和缓冲体系会偏移，读出的是估算值，图注里写 "apparent molecular weights"。
+**48 种内置蛋白 Marker**（kDa，表观分子量）：Bio-Rad Precision Plus（Dual Color、All Blue、Kaleidoscope、Dual Xtra、Unstained / Stain-Free）· Thermo / Invitrogen（PageRuler、PageRuler Plus、Pierce 26610、Spectra、Novex Sharp、SeeBlue Plus2、MagicMark XP）· NEB · Takara · Abcam · GenScript · Amersham · LI-COR · 翌圣 · 雅酶 · 碧云天 · 全式金 · 索莱宝 · 生工 · 天根 · 诺唯赞。条带大小和参考带与 GelFigure 共用同一份列表；[`docs/ladders.md`](docs/ladders.md) 列出了每一种的货号。预染 Marker 的数值在 Tris-glycine 体系下标定，换胶浓度和缓冲体系会偏移，读出的是估算值，图注里写 "apparent molecular weights"。
 
 其他型号可以在第 4 步建自定义 Marker。想加入内置库，见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
@@ -247,7 +247,7 @@ Windows、macOS、Linux 上较新的 Chrome、Edge、Firefox 和 Safari 16.4 以
 
 - 识别算法是在真实的化学发光 WB 图和合成膜上开发的。如果在你的图片上识别失败，欢迎[提 issue](https://github.com/poplarity/BlotFigure/issues/new/choose)（只附你有权公开的图片）。
 - 定量结果不是发表保证：工具记录体积、背景与饱和，线性检验仅在主动请求时执行，不能自动证明信号与蛋白量成正比或内参稳定。按研究设计确定独立样本、重复与统计方法；本工具不提供 p 值，也不以某个固定重复数认证发表适用性。
-- Bio-Rad `.scn` / `.1sc` 等专有格式需要先导出成 TIFF。不支持 BigTIFF 和调色板 TIFF。浏览器会把 16 位 PNG 按 8 位读取。
+- Bio-Rad `.scn` / `.1sc` 等专有格式需要先导出成 TIFF。不支持 BigTIFF。浏览器会把 16 位 PNG 按 8 位读取。
 - 暂无手机、平板布局。
 
 如果页面看起来是纯文字和没有样式的按钮，说明样式表没加载上。按 Ctrl+Shift+R（macOS 上 Command+Shift+R）强制刷新。离线使用请从 [Releases](https://github.com/poplarity/BlotFigure/releases/latest) 下载**单文件 HTML**，或把 **ZIP 完整解压**，让 `css/` 和 `js/` 留在 `index.html` 旁边。

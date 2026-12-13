@@ -1,6 +1,20 @@
 /* Local bilingual release summaries, available without network access. */
 window.BlotFigureReleases = [
   {
+    "version": "0.16.0",
+    "date": "2026-12-14",
+    "zh": [
+      "自动识别膜内分隔 Marker 并按逐膜条分段并列排版；支持一键统一框高、原图框选/抓手切换、常用蛋白词库与整套组合复用，界面精简焕新。",
+      "局部放大框支持右/列底/左侧停靠与成图直接拖拽；支持泳道名手动换行、跳过 Marker 从 1 编号、自由多行文本框、逐项字重与剪贴板贴图。",
+      "直接内存画布合成修复苹果浏览器导出缺图与大图卡死；有效清晰度引导配一键改导 PPT；定量支持按列独立内参及过曝/弱带照常出数与统计开关。"
+    ],
+    "en": [
+      "Auto-detect internal Marker splits with per-strip multi-column routing, opt-in uniform crop height, Box/Pan stage toggle, saved protein-name panels and a streamlined desktop layout.",
+      "Dockable/draggable zoom insets (right, column-bottom, left), multiline lane names, sample-only lane numbering, free multiline text boxes, per-item font weights and clipboard image paste.",
+      "Direct canvas composition fixes Safari blank raster exports and large-image stalls; plain-language DPI preflight offers 1-click editable PPT; per-column quant controls and flagged saturated/weak values."
+    ]
+  },
+  {
     "version": "0.15.0",
     "date": "2026-11-16",
     "zh": [

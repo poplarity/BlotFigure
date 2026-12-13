@@ -2,11 +2,11 @@
 
 # BlotFigure
 
-> **v0.15.0:** optional post-figure quantification, fixed-size ROI editing, loading-control ratios and live quantitative plots; condition-name alignment and source-pixel dimensions. See [Quantification](#exports).
+> **v0.16.0:** automatic internal-Marker multi-column routing, opt-in uniform crop height, streamlined desktop workspace, saved protein-name panels, dockable/draggable zoom insets, direct-canvas PNG/TIFF exports, 1-click editable PPT DPI fallback, default presets, visual custom Marker builder/deletion, multiline lane names, sample-only numbering, and per-column quantification with flagged saturated/weak values.
 
 **Turn the raw pictures of a Western blot experiment into a publication-ready figure — in your browser, offline.**
 
-[**Download the single HTML file**](https://github.com/poplarity/BlotFigure/releases/download/v0.15.0/BlotFigure-v0.15.0.html) · [Use online](https://poplarity.github.io/BlotFigure/) · [中文说明](README.zh-CN.md)
+[**Download the single HTML file**](https://github.com/poplarity/BlotFigure/releases/download/v0.16.0/BlotFigure-v0.16.0.html) · [Use online](https://poplarity.github.io/BlotFigure/) · [中文说明](README.zh-CN.md)
 
 [![CI](https://github.com/poplarity/BlotFigure/actions/workflows/ci.yml/badge.svg)](https://github.com/poplarity/BlotFigure/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -19,13 +19,13 @@
 
 **Download one file, open it in your browser, and start making your figure. No installation, ZIP extraction or GitHub account is needed.**
 
-1. **[Download BlotFigure-v0.15.0.html](https://github.com/poplarity/BlotFigure/releases/download/v0.15.0/BlotFigure-v0.15.0.html)** (about 1.1 MB). Save it to your Desktop or Downloads folder.
+1. **[Download BlotFigure-v0.16.0.html](https://github.com/poplarity/BlotFigure/releases/download/v0.16.0/BlotFigure-v0.16.0.html)** (about 1.4 MB). Save it to your Desktop or Downloads folder.
 2. **Double-click the downloaded file.** It opens in your browser. If a text editor opens instead, right-click → **Open with** → Firefox, Chrome, Edge or Safari.
 3. **Drop in all pictures of one experiment**: every exposure of each membrane plus a picture that shows the marker (the white-light picture, or white light merged with chemiluminescence). Then follow the 5 steps on the left and choose **Export PNG**.
 
 That one HTML file is the complete tool. Keep it on your computer or send the same file to a colleague. Once downloaded, it works without an internet connection.
 
-**Get the right file:** choose the release attachment named **BlotFigure-v0.15.0.html**, not the repository's **index.html**, **Source code (zip)** or **Source code (tar.gz)**. If you reach the [release page](https://github.com/poplarity/BlotFigure/releases/latest), expand **Assets** and click the file ending in **.html**.
+**Get the right file:** choose the release attachment named **BlotFigure-v0.16.0.html**, not the repository's **index.html**, **Source code (zip)** or **Source code (tar.gz)**. If you reach the [release page](https://github.com/poplarity/BlotFigure/releases/latest), expand **Assets** and click the file ending in **.html**.
 
 **Keep your work:** use **File → Save project** (Ctrl+S) before closing. Your **.blotfig** file contains all the pictures and every adjustment; reopen it in BlotFigure to continue, on any computer.
 
@@ -71,7 +71,7 @@ Drop in everything the imager saved for one experiment. BlotFigure tells exposur
 - **Boxes you can put anywhere**: resize, move, tilt; the figure shows exactly what a box covers. Lanes as in GelFigure: drag the first and last lane onto their lanes and the others spread evenly.
 - **Arrange independent boxes**: drag rows up and down; drag each box left or right without moving other boxes on its membrane. Each detected protein region stays independent. Vertical dragging only reorders; dropping onto another row never combines it.
 - **Optional columns in one WB figure**: each column has its own title (top or bottom), lane names, range and conditions. Move a region across by dragging or its ⋯ menu; exposure and levels remain independent. Top alignment by default, optional row alignment, adjustable spacing.
-- **Marker by hand, in a few clicks**: choose the ladder once (40 prestained ladders with their reference bands), click the bands you can see. One mark displays a tick; two or more enable size estimates and hints for the remaining bands.
+- **Marker by hand, in a few clicks**: choose the ladder once (48 built-in protein ladders with searchable catalogue numbers and starred favourites), click the bands you can see. One mark displays a tick; two or more enable size estimates and hints for the remaining bands.
 - **Edit on the figure**: click a lane or protein name and type, Enter jumps to the next; group lines, +/− condition rows, target-band arrows with estimated sizes, side brackets for IP / Input groups or (Ub)n smears, `*` / `#` / `†` marks.
 - **Marker display**: one global font for all labels, with short ticks at their actual positions. Overlaps are checked using glyph heights; numbers are never moved into extra columns. Fit the font or hide unneeded numbers without deleting calibration.
 - **Conditions from Excel**: paste tab-separated rows (condition name, then one cell per visible lane), append or replace the current column; blanks and arbitrary time/dose values are preserved. Shift+click a cell to edit text. Side labels support vertical text and straight lines.
@@ -104,7 +104,7 @@ In step 5 choose **Add a layout column**, then drag regions into it or use **⋯
 
 ## Versions
 
-The current version is **0.15.0**: a post-figure quantification workspace with fixed-size per-protein ROIs, local background, one explicit figure loading control, interactive point/bar plots and traceable exports. Condition names support independent side/alignment; crop boxes show source-pixel dimensions. The five-step WB workflow, desktop typography and independent exposures remain intact. See the [changelog](CHANGELOG.md).
+The current version is **0.16.0**: automatic internal-Marker detection and per-strip multi-column routing, opt-in uniform source-pixel crop height, a streamlined desktop layout with Box/Pan stage controls and saved protein-name panels, dockable/draggable zoom insets, direct-canvas PNG/TIFF composition (fixing Safari raster blanks), plain-language DPI preflight with 1-click editable PPT export, default presets, visual custom Marker building/deletion, multiline lane names, sample-only lane numbering, and per-column quantification with flagged saturated/weak values and an opt-in saturated-stats toggle. The five-step WB workflow and independent exposures remain intact. See the [changelog](CHANGELOG.md).
 
 ## Privacy
 
@@ -197,7 +197,7 @@ BlotFigure helps you comply, but **you remain responsible** for following your j
 
 ## Built-in ladders
 
-**40 prestained protein ladders** (kDa, apparent molecular weights): Bio-Rad Precision Plus (Dual Color, All Blue, Kaleidoscope, Dual Xtra) · Thermo / Invitrogen (PageRuler, PageRuler Plus, Spectra, Novex Sharp, SeeBlue Plus2, MagicMark XP) · NEB · Abcam · GenScript · Amersham · LI-COR · Yeasen · Epizyme · Beyotime · TransGen · Solarbio · Sangon · Tiangen · Vazyme. The list shares its sizes and reference bands with GelFigure; [`docs/ladders.md`](docs/ladders.md) lists each with its catalogue number. Prestained sizes are calibrated in a Tris-glycine system and shift with gel percentage and buffer, so a size read from one is an estimate; the legend says "apparent molecular weights".
+**48 built-in protein ladders** (kDa, apparent molecular weights): Bio-Rad Precision Plus (Dual Color, All Blue, Kaleidoscope, Dual Xtra, Unstained / Stain-Free) · Thermo / Invitrogen (PageRuler, PageRuler Plus, Pierce 26610, Spectra, Novex Sharp, SeeBlue Plus2, MagicMark XP) · NEB · Takara · Abcam · GenScript · Amersham · LI-COR · Yeasen · Epizyme · Beyotime · TransGen · Solarbio · Sangon · Tiangen · Vazyme. The list shares its sizes and reference bands with GelFigure; [`docs/ladders.md`](docs/ladders.md) lists each with its catalogue number. Prestained sizes are calibrated in a Tris-glycine system and shift with gel percentage and buffer, so a size read from one is an estimate; the legend says "apparent molecular weights".
 
 Any other ladder can be added as a custom ladder in step 4. To add a ladder for everyone, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -211,7 +211,7 @@ When the downloaded HTML is opened directly from disk, some browsers disable Ind
 
 - Detection has been developed on real chemiluminescence blots and on synthetic membranes. If detection fails on your pictures, please [open an issue](https://github.com/poplarity/BlotFigure/issues/new/choose) (only with pictures you may share).
 - Quantification is not a publication guarantee: the tool records volumes, background and saturation; linearity checks run only when requested. It cannot establish signal proportionality to protein amount or loading-control stability automatically. Define independent samples, replication and statistical methods for the study design. The tool produces no p-values and does not certify publication suitability from a fixed replicate count.
-- Bio-Rad `.scn` / `.1sc` and other proprietary formats must be exported to TIFF first. BigTIFF and palette TIFFs are not supported. 16-bit PNGs are read as 8-bit by browsers.
+- Bio-Rad `.scn` / `.1sc` and other proprietary formats must be exported to TIFF first. BigTIFF is not supported. 16-bit PNGs are read as 8-bit by browsers.
 - No phone or tablet layout yet.
 
 If the page looks like plain text and unstyled buttons, its stylesheet has not loaded. Reload with Ctrl+Shift+R (Command+Shift+R on macOS). For offline use, download the **single-file HTML** from [Releases](https://github.com/poplarity/BlotFigure/releases/latest), or extract the **whole ZIP** and keep `css/` and `js/` beside `index.html`.

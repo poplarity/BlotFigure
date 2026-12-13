@@ -4,17 +4,12 @@
 
 The maintainer communicates in Chinese. This is the authoritative handover for coding agents; keep the existing WB workflow and independent protein regions. Develop and push to `dev`; merge into `main` and release only when the maintainer asks. Current user instructions take precedence over this snapshot.
 
-## 接手快照 — 2026-11-16（v0.15.0 发布批次）
+## 接手快照 — 2026-12-14（v0.16.0 发布批次）
 
-- **v0.15.0 已正式发布**（维护者于 2026-11-16 明确授权；标签 [`v0.15.0`](https://github.com/poplarity/BlotFigure/tree/v0.15.0)，`0943903`）。包含成图后的可选定量工作台、全图明确选择内参、逐蛋白固定 ROI/局部背景与直接编辑、实时散点/柱形定量图、CSV/JSON/方法导出、条件名位置/对齐及裁切框源像素尺寸。当前行为以 [docs/quantification-plan.md](docs/quantification-plan.md) §6.7–6.8 为准；早期逐道自适应峰宽、工作台换曝光和首道缩放不是默认。此次授权不延伸到后续新功能发布。
-- 本次标签代码本地与 [main CI](https://github.com/poplarity/BlotFigure/actions/runs/44005424186) 均为三内核各 304 项通过（每轮共 912 项）；[dev CI](https://github.com/poplarity/BlotFigure/actions/runs/44005424096)、[Pages](https://github.com/poplarity/BlotFigure/actions/runs/44005424196) 与 [Release](https://github.com/poplarity/BlotFigure/actions/runs/44006440542) 全部成功。已实测正式网站与下载后的单文件，中英双语/宽窄窗口及实际 PNG/SVG/CSV/JSON；离线附件与本地构建逐字节一致，源码 ZIP 的 57 个冻结文件逐项哈希匹配。交接记录的后续纯文档提交不改已发布标签或附件，应用代码/元数据仍是同一冻结版本。
-- 发布提交的 [main CI](https://github.com/poplarity/BlotFigure/actions/runs/40478213062) 已完成且成功，三种浏览器通过；[Pages](https://github.com/poplarity/BlotFigure/actions/runs/40478213101) 和 [Release](https://github.com/poplarity/BlotFigure/actions/runs/40478213511) 发布成功。可编辑 PPT 另经 Windows PowerPoint 验证。这是历史验证记录，不代表未来提交已通过检查。
-- 本批次开始前 `dev` 为 `1bc11db`、`main` 为 `75d3389`；上一正式标签为 [`v0.14.0`](https://github.com/poplarity/BlotFigure/tree/v0.14.0)（`e0cbdb0`），保留不改写。工作区内 Nov 11–12 已批准的定量/交互修改一并纳入本批次；不能把本段基线 SHA 当作以后永久最新状态。
-- 正式站点：[poplarity.github.io/BlotFigure](https://poplarity.github.io/BlotFigure/)；源码：[poplarity/BlotFigure](https://github.com/poplarity/BlotFigure)；[本批次发布附件](https://github.com/poplarity/BlotFigure/releases/tag/v0.15.0)。`main` 推送会部署网站；`dev` 推送只触发 CI，不更新正式站点。发布记录见 [docs/releases/v0.15.0.md](docs/releases/v0.15.0.md)。
-- 2026-11-11 定量 review 后修复了曝光来源、逐道/退化回归判定、稀释检验导出、荧光总蛋白、工作台只读、统计尺度与内参确认记录，见 quantification-plan §6.4；该节优先于早期实现记录。版本号不变，不新建发布标签。
-- 2026-11-12 按维护者确认，定量跟随当前成图的原始曝光、框与可见泳道；全图统一选择一行内参，不按来源图片组/排版列限制，以成图泳道编号配对，缺失内参道不能导致后续错位。`S.quant.version:3` 保存单个 `controlRow` 及既有对照组/目标/绘图设置；旧版多个不同内参要求重选，唯一明确选择可迁移，名称建议不自动确认。默认目标/内参，可选除以对照组均值，不自动以第一道为 1。右侧直接显示定量结果与公式，原始信号折叠，不再有顶层尺度切换。柱形立即预览：未确认独立性时每道一柱加点，只有已确认且有效、不重叠分组才显示组均值/SD。预览与 PNG/SVG 共用无依赖渲染器，多曝光检验仍默认不执行。当前约定见 quantification-plan §6.6，优先于 §6.3–6.5 的冲突记录。
-
-- 同日后续按维护者确认，当前约定升级为 §6.7：`S.quant.version:4` 保存逐蛋白 `rois`，默认固定宽高源像素矩形；自动只给初始位置/尺寸建议，不能按每道峰强改变面积。`WBQuantROI` 提供独立源图编辑（拖画尺寸、单道/整排移动、可选等距/角度、统一左右或上下背景区），草稿实时计算，应用一次撤销，取消/Esc 不改状态，绝不改成图曝光/框/排版。越界/重叠/任意积分区饱和像素排除，不缩框或自动换背景。内参恢复原位扣背景分母及详情，不强制为 1；历史自适应保留高级选项，旧项目提示重算需复核。此条优先于上一条“内参原始信号仅在折叠明细”及旧自适应默认算法。
+- **v0.16.0 已由维护者于 2026-12-14 正式授权发布**（上一正式标签 [`v0.15.0`](https://github.com/poplarity/BlotFigure/tree/v0.15.0)，`0943903`，保留不改写）。本版整合两期已验收升级：① 第 2 步自动识别膜内单处/多处分隔 Marker 与可视化引导卡、逐条膜分段归列（覆盖 `7+M+4` 不对称分列、并排双 Marker 跳过、T 字形半截剪膜、多视图合流及第 3 步单框事后拆列）、按需触发的「统一框高」（1:1 源像素对称收放不拉伸）、原图悬浮框操控条与左键「框选 / 抓手」切换、严格等距 WB 泳道网格、持久化「常用蛋白词库与整套组合」、顶栏居中「五步 + 定量」胶囊与 10 项冗余入口精简（`1280×800` 窄窗零溢出、同会话中英切换零残留），以及定量工作台按列独立内参配对、过曝/极弱条带照常出数提醒与 `includeSaturatedInStats`（默认 `false`）组统计开关；② 直接内存画布分层合成导出 PNG/TIFF（栅格化 SVG 零 `<image>` 标签，根治 Safari 导出缺图与大图卡死并剥离合成 `eXIf`）、局部放大框（`×2/×3/×4`）右/列底/左停靠与成图直接拖拽微调、有效清晰度大白话引导与预检一键「改导可编辑 PPT」、新实验自动套用默认预设、可视化积木式自定义 Marker 构建与直接删除、48 种已核实内置蛋白 Marker（支持模糊搜货号与星标置顶）、泳道名手动换行、跳过 Marker 从 1 编号、自由多行文本框、侧边文字自由摆位旋转、逐项字重（400–700）、剪贴板直接贴图、调色板及 1/2/4 位 TIFF 解码、分组线跨斜排文字一拖到底、放箭头穿透上层注释及标注浮窗可拖拽移开。此次授权仅针对 v0.16.0，不延伸到后续新功能发布。
+- 本版候选代码在本地无并发三内核回归（Chromium / Firefox / WebKit）均为各 **345 项通过（共 1035 项，0 失败）**；`node scripts/check-updates.mjs`、`node scripts/release-notes.mjs v0.16.0` 与 `npm run build` 全部通过，Chromium 与 WebKit 下 `file://` 离线单文件零报错零外联，SVG / PNG / 灰度与 RGB TIFF / 原生 DrawingML PPTX 四种真实导出产物逐字节解码核验一致。发布记录见 [docs/releases/v0.16.0.md](docs/releases/v0.16.0.md)（上一版记录保留在 [docs/releases/v0.15.0.md](docs/releases/v0.15.0.md)）。
+- 正式站点：[poplarity.github.io/BlotFigure](https://poplarity.github.io/BlotFigure/)；源码：[poplarity/BlotFigure](https://github.com/poplarity/BlotFigure)；[最新版本发布附件](https://github.com/poplarity/BlotFigure/releases/tag/v0.16.0)。`main` 推送会部署网站；`dev` 推送只触发 CI，不更新正式站点。
+- 定量基础约定延续 [docs/quantification-plan.md](docs/quantification-plan.md) §6.6–6.8：`S.quant.version:4` 保存逐蛋白固定宽高源像素矩形 `rois`（`WBQuantROI` 独立源图编辑、实时草稿、单步撤销、绝不修改五步成图）；v0.16.0 起新增按排版列独立指定内参 `columnControls`（兼容全图共用 `controlRow`）及 `includeSaturatedInStats`（默认 `false`）：过曝或极弱条带照常计算并显示真实数值与醒目角标/空心三角警示点（仅几何越界、重叠或内参 `<= 0` 留空），过曝泳道默认不计入分组均值/SD，勾选后计入并在图注与 CSV/JSON/Methods 中诚实注明；线性检验 A/B 仍严格排除过曝点。
 
 ## 在另一台电脑接手
 
@@ -76,7 +71,8 @@ Linux 缺浏览器系统库时用 `npx playwright install --with-deps chromium f
 | `js/wbquantroi.js` | `WBQuantROI`：独立定量 ROI 源图编辑与实时草稿，固定模板/背景、手势、应用/取消，不能修改成图。 |
 | `js/pptx.js` | `PPTX`：原生可编辑文字/图形、可恢复裁切的图片、无依赖 ZIP。 |
 | `js/wbview.js` | 原图画布、膜条/蛋白框/泳道/Marker 手势、缩放、拖动与矩形多选。 |
-| `js/wbui.js`, `js/wbextras.js` | `UI` 与扩展：五步菜单、相册分组、曝光比较、成图编辑、历史和导入入口。 |
+| `js/wbproteins.js` | `ProteinNames`：本机持久化常用蛋白词库与整套通路组合复用，保留斜体/上下标/字重。 |
+| `js/wbui.js`, `js/wbextras.js` | `UI` 与扩展：五步菜单、相册分组、曝光比较、成图编辑、历史、默认预设和自定义 Marker 构建器。 |
 | `js/wbformat.js`, `js/wbnote-ui.js` | `Formatting` / `NoteUI`：桌面文字工具条、角度、注释手势与弹层。 |
 | `js/support-config.js`, `js/feedback.js`, `js/export-support.js` | 作者已确认的反馈/支持配置、主动文本反馈、可关闭的导出后提醒。 |
 | `js/releases.js`, `js/updates.js` | `BlotFigureReleases` 与更新界面：离线版本历史、每版本一次的提示。 |
@@ -152,6 +148,10 @@ Linux 缺浏览器系统库时用 `npx playwright install --with-deps chromium f
 | `quantroi` | `tests/quantroi.mjs`：固定面积/积分真值/负值/饱和/越界/重叠、逐蛋白模板、内参原位数值/联动、源图交互、取消/Esc/撤销、方法改变提示、等距/角度/背景、真实导出与项目往返、双语/窄窗。 |
 | `quantux` | `tests/quantux.mjs`：入口前置、固定尺寸常显、直接控制点缩放/单道整排移动、点表导航、缺道放大、重置与焦点、取消不改状态、窄窗与双语。 |
 | `conditionlayout` | `tests/conditionlayout.mjs`：左右名称列、六种位置/对齐组合、格式/多行/kDa 避让、真实控件与多列、可编辑 PPT 及 SVG/PNG 边界。 |
+| `gelfigureparity` | `tests/gelfigure-parity.mjs`：剪贴板贴图、调色板与 1/4-bit TIFF、搜索收藏 Marker、自由文本框/侧边文字旋转、逐项字重、`eXIf` 剥离、紧贴条带泳道名。 |
+| `phase1batch1` | `tests/phase1-batch1.mjs`：自动识别膜内分隔 Marker、7+M+4/多 Marker/T 形半截剪膜逐膜条归列、倾斜保序、统一框高、原图悬浮条、等距泳道锁定、按列独立内参、过曝/弱带定量与 `includeSaturatedInStats`、蛋白词库。 |
+| `phase1batch2` | `tests/phase1-batch2.mjs`：P1–P10 精简、成图泳道多格直贴、就地条件名对齐、顶栏五步+定量胶囊、`1280×800` 窄窗零溢出与同会话中英切换零残留。 |
+| `phase2` | `tests/phase2-parity.mjs`：48 种蛋白 Marker 与连字符搜索、直接画布分层合成导出（零 `<image>` SVG Blob）、放大框三向停靠与自由拖拽、低清晰度引导与一键改导 PPT、默认预设与自定义 Marker 构建/删除、泳道名换行、跳过 Marker 编号、左键框选/抓手切换及 QA-01..05 回归。 |
 | `test/boxlanes.html`, `test/ladderlane.html`, `test/register.html`, `test/engine.html` | 完整 runner 包含的算法检查；其他诊断页见 DEVELOP。实际应用的手动 Marker 流程不能仅用旧算法诊断页替代。 |
 
 发布前跑完整三内核；修改导出时额外检查实际产物，不只验证“有下载”。可选 Windows PowerPoint 验证器是 `scripts/check-pptx.ps1`，调用时 `-Folder` 与 `-Names` 必须对应本次真实生成的 PPT，默认文件名可能不存在；不能将空报告当作成功。Office 另存文件可能带机器身份元数据，只放忽略目录、不公开。
@@ -182,8 +182,7 @@ CI 在 `main` / `dev` 推送和 PR 运行 Node 22 + 三内核。检查 workflow 
 
 ## 待复现事项与实际限制
 
-- **观察到、尚未修复：** 首页截图时，先加载英文再切中文，个别动态文字工具控件或标题可能保留旧语言。各语言新页面加载截图可避免混杂，但不是运行时修复。若处理双语问题，要测试同一会话双向切换。
-- **待确认范围：** 旧截图过程中英文顶栏在较窄宽度有拥挤现象；v0.14 已有小屏控件回归。区分主顶栏与成图工具栏，实际复现后定位，不能因 1920 宽截图正常就宣称所有窗口都无溢出。
+- **已修复并纳入回归（v0.16.0）：** 同一会话内中英双向切换（`zh ↔ en`）动态控件残留，以及 `1280×800` / `1366×768` 窄桌面窗口顶栏与工具条溢出，已在 v0.16.0 清理并由 `phase1batch2` / `phase2` 套件持续守护；后续新增界面文案仍须测试同一会话双向切换与窄桌面宽度。
 - `DEVELOP.md` 的“已知待办”与逐版本模型是历史记录，部分已被后续版本解决（拼接、单草稿、区域 Marker 字号、按参考数切块等）。先核对当前代码和本文，再决定是否仍为问题。
 - 自动分类/配准/识别受复合参考图、弱带、不规则摆膜影响。保留用户纠正与显式重新识别入口，不宣传每张图都自动正确；无曝光时间时不能还原真实拍摄时长。
 - **定量的验证边界：** 体积、背景、饱和与位深曾在真实 8-bit TIFF 上核对；本轮只有合成图与构造反例，不代表真实实验已经验证。多曝光线性检验只有合成序列（仓库不含真实多曝光样本）。A 模式只检验记录曝光时间与信号的正比性，不能证明信号与蛋白量成正比——后者要靠用户声明的同一样品稀释序列（B 模式）。未知时间不使用推测倍数，逐道汇总不隐藏部分覆盖，A/B 都进入导出，内参必须显式确认，总蛋白极性可手动指定。`App.quantData()` 与 `App.quantLinearityChecks()` 分别提供测量/统计和检验结果。点/表/来源联动按实际源帧显示积分/背景范围；不能用示意框代替真实边界。跨来源选择不证明样品对应、内参稳定或生物学独立，这些须实验者确认。固定 ROI 的建议位置/尺寸不是自动验证，需核对完整条带及干净背景。当前界面、固定框算法及柱形语义以 `docs/quantification-plan.md` §6.7 为准；WebKit 自动化不代替 Safari.app 下载/存储实机验证。

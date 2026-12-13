@@ -4,6 +4,34 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-14
+
+Multi-Marker column routing, streamlined desktop workspace, dockable zoom insets, resilient quantification and direct-canvas raster exports.
+
+**中文摘要**
+- **多 Marker 与半截剪膜自动分列排版**：第 2 步「检查膜条」提供「连续一排样本 / 中间有 Marker 分隔」可视化引导卡片，自动识别膜内单处或多处分隔 Marker（支持跳过并排双 Marker、逐条膜独立调节、一键按原图横向位置同步对齐膜条、T 字形半截剪膜与多视图各段独立归列，以及第 3 步单框事后拆列）；生成蛋白框时按膜条自上而下稳定保序并自动排成并列排版列。
+- **按需一键统一裁切高度与原图就地操作**：自动识别保持各条带自然高度，在第 3 步顶部、原图顶栏、多选浮条、选中框悬浮操控条和成图顶栏提供「统一框高」（按当前框 / 中位数 / 自定义源像素对称收放，保持 1:1 真实比例不拉伸，支持单步撤销）；原图画布支持左键「框选 / 抓手」（`V` / `H` 及空格按住）切换，锁定 WB 泳道线等距调节，未选中框仅显示简洁角标防遮挡。
+- **全站精简焕新与蛋白命名词库**：落地顶栏居中「五步 + 定量」胶囊、四角轻量悬浮操控条、左栏固定底部主按钮与成图底部安静状态条，精简 10 项重复或低频入口（成图泳道名直接粘贴多格文本自动顺延填入、条件名在编辑条就地切换左右与对齐），确保 `1280×800` 笔记本窄窗零折行溢出、同一会话中英切换零残留；新增本机持久化「常用蛋白词库与整套组合」（保留斜体、上下标和字重）。
+- **定量支持按列独立内参及过曝/极弱条带照常出数**：多列排版支持各列独立指定本列内参（兼容全图共用单行内参）；目标、背景或内参过曝（内参 > 0）以及极弱/低信噪比条带均照常计算并显示真实数值与醒目提醒（仅越界、重叠或内参 ≤ 0 留空），过曝泳道在定量图以空心三角警示、默认不计入分组均值/SD（提供开关按需勾选计入并在图注与导出中诚实注明），复制 TSV 保持纯数字兼容 Excel / Prism。
+- **导出稳定性、放大框自由摆位与 GelFigure 历代好功能同步**：PNG/TIFF 改用内存画布直接分层合成本体条带与放大图再叠画纯矢量文字（栅格化 SVG 零 `<image>` 标签，根治 Safari 导出缺条带空白与大图卡死，自动剥离合成 `eXIf` 块）；局部放大框（×2/×3/×4）支持右侧 / 列底 / 左侧停靠与成图直接拖拽微调，四格式（含可编辑 PPT）坐标一致；新增有效清晰度大白话提示与导出前检查一键「改导可编辑 PPT」、新实验自动套用的默认排版预设、可视化积木式自定义 Marker 构建与直接删除、48 种已核实内置蛋白 Marker（支持模糊搜货号与星标置顶）、泳道名手动换行、跳过 Marker 从 1 连续编号、自由多行文本框、侧边文字自由摆位旋转、逐项字重（400–700）、剪贴板直接贴图、调色板与 1/2/4 位 TIFF 解码、分组线跨斜排文字一拖到底、放目标箭头穿透上层注释及标注设置浮窗可拖拽移开。
+- **交互与存储稳健性修复**：补齐禁用存储降级态下的 `PrefStorage.removeItem`（清理取消/删除默认预设与删除当前在用自定义 Marker 路径）；自由文本框点击落点严格对齐各列纯条带区宽度；空闲切换标注模式或按 `Esc` 不再无故重建成图 DOM；优化窄窗多列行尾 `⋯` 与相邻列 `B*` 角标避让。
+
+### Added
+- Visual Step 2 strip-splitting cards with automatic internal Marker divider detection, draggable/resizable amber canvas dividers (1- or 2-lane Marker skip), per-strip segment-to-column routing for asymmetric (`7 + M + 4`), multi-Marker (`M1, M2…`), T-shaped half-cut and multi-view membranes, top-to-bottom strip ordering under tilt, and Step 3 post-hoc single-box splitting.
+- Opt-in one-click uniform source-pixel crop height (`Uniform height`) across selected boxes, active column or all visible rows (preserving 1:1 non-stretched pixels with single-step undo), on-canvas floating box toolbar, left-click `Box / Pan` (`V` / `H` + `Space`) stage toggle, and persistent custom protein-name library & whole-column pathway panels with rich formatting.
+- Per-column independent loading-control selection in the quantification workspace (compatible with a shared whole-figure control), actual measured readouts with prominent warnings for saturated and weak/low-SNR bands, and an opt-in `Include saturated lanes in group mean / SD` toggle (off by default, with honest plot/CSV/JSON/Methods provenance and pure-numeric TSV copy).
+- Dockable (`Right` / `Column bottom` / `Left`) and freely draggable zoom insets (`×2 / ×3 / ×4`) with 4-format coordinate parity; plain-language effective band DPI guidance with 1-click `Export editable PPT` in preflight; auto-applied new-experiment default presets; visual block-based custom Marker builder with direct deletion (`deleteCustom`); 8 additional verified protein ladders (48 built-in total, including Thermo Pierce 26610, Bio-Rad Unstained/Stain-Free, NEB P7717, Takara Broad, Abcam ab116029, Sangon Prestained and TransGen DR201) with searchable/starred chooser and `kDa` / per-band `kDa` / `none` unit modes.
+- Multiline lane names (`Shift+Enter` / button), sample-only lane numbering (`Skip Marker, from 1`), free multiline text boxes with optional white fill/border/leader arrow, freely positioned and rotated side labels, per-item font weights (`400–700`, mapped to PPTX bold), clipboard image paste on the start screen, palette and 1/2/4-bit TIFF decoding, and draggable annotation popovers.
+
+### Changed
+- Streamlined desktop interface with a centered topbar step + quantification capsule, floating stage HUDs, sticky sidebar primary actions, quiet figure status bar, and pruning of 10 redundant controls (direct multi-cell paste into the inline lane editor, in-place condition title side/alignment on `#fedBar`, and clean `1280×800` narrow-laptop fit with zero bilingual switch residue).
+- Locked WB box lane grids to equidistant spacing and removed accidental double-click lane insertion; unselected raw-canvas boxes show compact corner badges so labels never obscure neighbouring strips. Lane names hug the bands by default (`laneNamesAboveConditions: false`).
+
+### Fixed
+- Replace embedded-`<image>` SVG rasterisation in PNG/TIFF exports with direct memory-canvas layer composition plus pure-vector overlay SVG blobs (0 `<image>` elements), eliminating Safari blank band exports and Firefox large-image stalls while stripping synthetic browser `eXIf` chunks and guarding oversized canvases.
+- Extend group-line drag hit targets across tilted lane names to the outermost lane, and allow target-band arrow placement to pierce upper region/free-text annotations.
+- Add memory-safe `PrefStorage.removeItem` for clearing/deleting default presets and purging deleted active custom Markers under normal and blocked storage; align free-text placement (`columnPoint`) to pure band horizontal spans in single- and multi-column figures; hide empty start-screen angle sliders; prevent narrow multi-column row-menu/row-tag overlap; and skip spurious `App.refresh()` rebuilds when `NoteUI.cancel()` / `suspend()` runs without an active drag.
+
 ## [0.15.0] - 2026-11-16
 
 Current-figure quantification, fixed-size ROIs and direct analysis tools.

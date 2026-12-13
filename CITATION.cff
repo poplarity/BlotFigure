@@ -4,8 +4,8 @@ title: "BlotFigure: publication-ready Western blot figures in the browser"
 type: software
 authors:
   - alias: poplarity
-version: 0.15.0
-date-released: 2026-11-16
+version: 0.16.0
+date-released: 2026-12-14
 license: MIT
 repository-code: "https://github.com/poplarity/BlotFigure"
 url: "https://poplarity.github.io/BlotFigure/"
