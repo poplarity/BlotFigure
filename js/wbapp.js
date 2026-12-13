@@ -236,7 +236,7 @@
    * label wider than its line wraps ('wrap'), shrinks down to minFontPt ('shrink') or stays ('none') */
   const defaultStyle = () => ({ mmPerLane: 5, fontPt: 7, fontFamily:'Arial', laneItalic:false, lineWidthPt: 0.5, labelAngle: 'auto', rowGapPt: 2,
     tickLenPt: 2.5, labelGapPt: 2.5, unitHeader: true, mwUnit: 'kDa', markerWeight: null, showMW: true, panelLetter: '', dpi: 600, invert: true, border: true, mwSide: 'left', nameSide: 'right',
-    laneNumbers: false, laneNamesAboveConditions: true, lanePt: null, markerPt: null, namePt: null, groupFit: 'wrap', minFontPt: 5, groupTicks: false,
+    laneNumbers: false, laneNumberMode: 'all', laneNamesAboveConditions: true, lanePt: null, markerPt: null, namePt: null, groupFit: 'wrap', minFontPt: 5, groupTicks: false,
     columnGapMm: 6, alignColumnRows: false });
   App.defaultStyle = defaultStyle;
   /* step: how far the user has come (1 Marker picture confirmed → 2 pieces confirmed → 3 boxes → 4 marker →
@@ -567,6 +567,7 @@
       // once its pieces are)
       if (blots.length) App.S.step = 1;
       for (const b of joined) { b.dirty = true; b.pendingInit = Object.assign(b.pendingInit || {}, Object.fromEntries(b.images.filter(id => init.has(id)).map(id => [id, init.get(id)]))); }
+      if (first && typeof App.applyDefaultPresetOnCreate === 'function') App.applyDefaultPresetOnCreate();
       App.fitLanes(first);
       if (!App.viewBlot || !App.blot(App.viewBlot)) App.viewBlot = App.S.blots[0] && App.S.blots[0].id;
       App.refreshChoices(true);
@@ -2155,6 +2156,7 @@
     for (let k = 0; k < win.w * win.h; k++) { const val = map(win.data[k]); id.data[k * 4] = id.data[k * 4 + 1] = id.data[k * 4 + 2] = val; id.data[k * 4 + 3] = 255; }
     ctx.putImageData(id, 0, 0);
     const out = { href: cv.toDataURL('image/png'), w: win.w, h: win.h };
+    G.Export?.rememberCanvas?.(out.href, cv);
     if (rasterCache.size > 300) rasterCache.clear();
     rasterCache.set(key, out);
     return out;
@@ -2963,6 +2965,11 @@
     if (syms.has('#')) legend.push('# indicates [describe, e.g. degradation products].');
     if (syms.has('†')) legend.push('† indicates [describe].');
     if (shownArrows.some(a => a.sym === '◀' && a.auto && !a.sizeText && /≈/.test(App.arrowSize(a)))) legend.push('Sizes marked ≈ were extrapolated beyond the marked ladder bands.');
+    (S.notes || []).filter(a => a.kind === 'box' && [2, 3, 4].includes(+a.zoom) && vis.some(r => r.id === a.row)).forEach(a => {
+      const pos = G.WBNotes?.insetPos ? G.WBNotes.insetPos(a.insetPos) : 'right';
+      const where = pos === 'bottom' ? 'below the column' : pos === 'left' ? 'on the left' : 'on the right';
+      legend.push(`The boxed region${a.text ? ` (${a.text})` : ''} is shown enlarged ${a.zoom}× ${where}.`);
+    });
     const lads = [...new Set([...sized].map(bid => App.blot(bid).ladderId).filter(Boolean))].map(id => G.ProteinLadders.get(id)).filter(Boolean);
     if (lads.length) legend.push(`Molecular-weight marker positions (${lads.map(l => l.name.replace(/\s*\(.*\)|\*/g, '')).join(' / ')}) are indicated in kDa on the ${S.style.mwSide === 'right' ? 'right' : 'left'}; sizes are apparent molecular weights.`);
     const ex = [...new Set(vis.map(r => App.images.get(r.img)).filter(Boolean).map(rec => App.expoLabel(rec)))];
@@ -2988,17 +2995,26 @@
   /* ---------- pre-flight before export (as GelFigure): what a reviewer or a journal check would catch. Items
    * {level: 'block' | 'warn' | 'info', text, fix: {label, run, leave}}; leave: the fix needs the user (the dialog
    * closes, the export waits). ---------- */
-  App.preflight = function () {
-    const S = App.S, st = S.style, out = [], add = (level, text, fix) => out.push({ level, text, fix });
+  App.preflight = function (targetKind = 'png') {
+    const kind = ['png', 'tiff', 'svg', 'pptx'].includes(targetKind) ? targetKind : 'png';
+    const S = App.S, st = S.style, out = [], add = (level, text, fix, extra) => out.push(Object.assign({ level, text, fix }, extra || {}));
     const vis = S.rows.filter(r => !r.hidden), ck = App.checks(), label = ck.label;
     if (S.blots.some(b => b.dirty)) { add('block', L('图片分组已修改，请先在第 1 步确认，再导出。', 'Picture groups changed. Confirm step 1 before exporting.')); return out; }
     if (!vis.length) { add('block', L('成图里还没有蛋白行。', 'The figure has no protein rows yet.')); return out; }
     if (App.boundRows().length) add('warn', L('旧版合并的独立区域仍共用曝光和亮度，建议先解除绑定，再分别检查。', 'Independent regions combined by an older version still share exposure and levels. Detach and review them separately.'),
       { label: L('解除旧版绑定', 'Detach legacy regions'), run: () => App.unbindAll() });
     const eff = App.effectiveDpi(), safe = App.maxSafeMmPerLane(300);
-    if (eff < 300) add('block', L(`条带本身的有效分辨率只有 ${Math.round(eff)} dpi（< 300）：每道 ${st.mmPerLane} mm 太宽，导出 ${st.dpi} dpi 也只是把像素放大。`,
-      `Effective resolution of the bands ${Math.round(eff)} dpi (< 300): ${st.mmPerLane} mm per lane is too wide, and exporting at ${st.dpi} dpi only enlarges the pixels.`),
-      safe >= 2 ? { label: L(`改为每道 ${safe} mm`, `Set to ${safe} mm per lane`), run: () => { st.mmPerLane = safe; } } : null);
+    if (eff < 300) {
+      if (kind === 'pptx' || kind === 'svg') {
+        add('info', L(`当前每道 ${st.mmPerLane} mm 下原图条带为 ${Math.round(eff)} dpi；导出的 ${kind === 'pptx' ? '可编辑 PPT' : 'SVG'} 文字线条为清晰矢量且保留原始像素，不会被位图插值糊化。`,
+          `At ${st.mmPerLane} mm/lane the source bands are ${Math.round(eff)} dpi; ${kind === 'pptx' ? 'editable PPT' : 'SVG'} keeps crisp vector text and unstretched source pixels.`));
+      } else {
+        add('block', L(`右上角 ${st.dpi} dpi 仅加密文字线条，不能增加原图像素；当前每道 ${st.mmPerLane} mm 下原图条带实际只有 ${Math.round(eff)} dpi（期刊图片通常要求 ≥ 300 dpi），导 PNG/TIFF 会显糊。${safe >= 2 ? `可缩窄至每道 ${safe} mm，或直接改导可编辑 PPT（文字矢量、原图不糊）。` : '原图横向像素较少，建议直接改导可编辑 PPT 或 SVG（文字矢量、原图不糊）。'}`,
+          `Top-right ${st.dpi} dpi sharpens text and lines only, without adding source pixels; at ${st.mmPerLane} mm/lane the bands themselves are ${Math.round(eff)} dpi (< 300) and will look soft in PNG/TIFF. ${safe >= 2 ? `Shrink lanes to ${safe} mm, or export an editable PPT instead.` : 'Source pixels per lane are limited; export an editable PPT or SVG instead.'}`),
+          safe >= 2 ? { label: L(`改为每道 ${safe} mm`, `Set to ${safe} mm per lane`), doneLabel: () => L(`已缩窄至每道 ${safe} mm（原图条带 ≥ 300 dpi）`, `Lane width set to ${safe} mm (≥ 300 dpi)`), run: () => { st.mmPerLane = safe; } } : null,
+          { altPptx: true });
+      }
+    }
     // clipped pixels in the exposures shown: another exposure of the same row may be clean
     vis.forEach(r => {
       const ex = App.rowExpo(r), e = ex.find(x => x.id === r.img);
@@ -3118,7 +3134,7 @@
    * (relative to the figure's first column), the protein names top to bottom, the ladder and the layout */
   App.template = function () {
     const S = App.S, fl = App.figLanes('main'), rel = j => fl.indexOf(j);
-    const formatted=l=>({name:l.name||'',...(l.nameRuns?{nameRuns:l.nameRuns}:{}),...(l.nameStyle?{nameStyle:l.nameStyle}:{}),...(l.nameColor?{nameColor:l.nameColor}:{}),...(l.weight?{weight:l.weight}:{})});
+    const formatted=l=>({name:l.name||'',...(l.nameRuns?{nameRuns:l.nameRuns}:{}),...(l.nameStyle?{nameStyle:l.nameStyle}:{}),...(l.nameColor?{nameColor:l.nameColor}:{}),...(l.weight?{weight:l.weight}:{}),...(typeof l.isMarker==='boolean'?{isMarker:l.isMarker}:{})});
     return { blotfigTemplate: 1, defaultLaneCount: S.defaultLaneCount || null, app: 'BlotFigure ' + App.VERSION,
       layoutColumns: App.layoutColumns().map(c => ({ id: c.id, title: c.title, titleSide: c.titleSide, lanes: App.columnData(c.id).lanes.map(formatted), groups: App.columnData(c.id).groups, conditions: App.columnData(c.id).conditions })),
       rowColumns: S.rows.filter(r => !r.hidden).map(App.rowColumn),
@@ -3134,7 +3150,7 @@
     if (!t || !t.blotfigTemplate) throw new Error(L('不是 BlotFigure 样式文件', 'Not a BlotFigure style file'));
     const S = App.S, fl = App.figLanes('main'), vis = S.rows.filter(r => !r.hidden);
     const ids=G.ProteinLadders.importDefinitions(t.ladders||[]),ladderId=ids.get(t.ladderId)||t.ladderId;
-    const applyName=(o,n)=>{o.name=n.name||'';for(const k of ['nameRuns','nameStyle','nameColor','weight']){if(n[k])o[k]=JSON.parse(JSON.stringify(n[k]));else delete o[k];}};
+    const applyName=(o,n)=>{o.name=n.name||'';for(const k of ['nameRuns','nameStyle','nameColor','weight','isMarker']){if(n[k]!==undefined&&n[k]!==null)o[k]=JSON.parse(JSON.stringify(n[k]));else delete o[k];}};
     if('defaultLaneCount' in t)App.setDefaultLaneCount(t.defaultLaneCount);
     const abs = k => fl[Math.max(0, Math.min(fl.length - 1, k))];
     (t.lanes || []).forEach((l, k) => { if (fl[k] != null) applyName(S.lanes[fl[k]-1],l); });

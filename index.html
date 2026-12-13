@@ -247,6 +247,11 @@
               <label class="switch"><input type="checkbox" id="showMW"><span data-en="MW ticks">分子量刻度</span></label>
               <label class="switch"><input type="checkbox" id="border"><span data-en="Band borders">条带加边框</span></label>
               <label class="switch"><input type="checkbox" id="laneNumbers"><span data-en="Lane numbers">泳道编号</span></label>
+              <select id="laneNumberMode" class="hidden" style="width:auto" aria-label="泳道编号方式" data-en-aria-label="Lane numbering mode">
+                <option value="all" data-en="All lanes (1, 2…)">全部连续（1, 2…）</option>
+                <option value="sample" data-en="Skip Marker, from 1">跳过 Marker 从 1 编号</option>
+                <option value="col" data-en="Original lane #">保留原泳道号</option>
+              </select>
               <label class="switch"><input type="checkbox" id="groupTicks"><span data-en="Group line ends">分组线端点</span></label>
               <label class="switch"><input type="checkbox" id="laneNamesAboveConditions"><span data-en="Lane names above conditions">泳道名在条件行上方</span></label>
             </div>
@@ -397,7 +402,7 @@
 </div>
 
 <div id="popover" class="popover hidden" role="dialog"></div>
-<input id="floatEd" class="float-ed hidden" type="text" autocomplete="off" spellcheck="false" list="protList">
+<textarea id="floatEd" class="float-ed float-ta hidden" rows="1" autocomplete="off" spellcheck="false"></textarea>
 <!-- group labels: several lines (Shift+Enter) -->
 <textarea id="floatTa" class="float-ed float-ta hidden" rows="1" autocomplete="off" spellcheck="false"></textarea>
 <!-- under the text editor: the font size of what is being edited; a line break for group labels -->
@@ -473,7 +478,9 @@
 </div>
 
 <div id="preflightDlg" class="dlg hidden"><div class="dlg-body pf" role="dialog" aria-modal="true" aria-labelledby="pfTitle">
+  <button class="dlg-x" id="pfClose" aria-label="关闭" data-en-aria-label="Close">×</button>
   <h3 id="pfTitle" data-en="Pre-flight check">导出前检查</h3>
+  <p class="pf-lead hint" id="pfLead"></p>
   <div id="pfList"></div>
   <div class="pf-actions">
     <label class="switch"><input type="checkbox" id="pfOff"><span data-en="Don't check again">以后不再检查</span></label>

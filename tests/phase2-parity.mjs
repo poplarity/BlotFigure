@@ -1,0 +1,386 @@
+/* Phase 2 (GelFigure -> BlotFigure historical parity, 10 approved items) end-to-end checks. */
+import assert from 'node:assert/strict';
+
+export async function phase2Checks(browser, base) {
+  const results = [];
+  const check = async (what, fn) => {
+    try { await fn(); results.push(['ok', 'phase2: ' + what]); }
+    catch (e) { results.push(['FAIL', 'phase2: ' + what, e.message.split('\n')[0]]); }
+  };
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  const pageErrors = [];
+  page.on('pageerror', e => pageErrors.push(String(e)));
+
+  try {
+    await page.goto(`${base}/index.html?lang=zh`);
+    await page.waitForFunction(() => window.BApp && window.ProteinLadders && window.Extras);
+    await page.evaluate(() => PrefStorage.setItem('blotfig.tour', '1'));
+
+    await check('verified protein ladders (Pierce 26610, Unstained/Stain-Free, P7717, DR201) & hyphen search', async () => {
+      const info = await page.evaluate(async () => {
+        await ProteinLadders.ready;
+        const p26610 = ProteinLadders.get('pr26610');
+        const un = ProteinLadders.get('br_unstained');
+        const p7717 = ProteinLadders.get('neb7717');
+        const dr201 = ProteinLadders.get('tr_dr201');
+        const p0060 = ProteinLadders.get('by_p0060');
+        return {
+          p26610: p26610?.sizes,
+          hasUnstained: !!un && !!p7717 && !!dr201 && !!p0060,
+          totalBuiltIn: ProteinLadders.all().filter(l => !l.custom).length
+        };
+      });
+      assert.deepEqual(info.p26610, [116, 66.2, 45, 35, 25, 18.4, 14.4]);
+      assert.equal(info.hasUnstained, true);
+      assert(info.totalBuiltIn >= 46, 'expected >= 46 verified built-in protein ladders');
+    });
+
+    await check('start-screen visual custom Marker builder + default preset auto-applied to new experiment', async () => {
+      await page.click('#btnStartPreset');
+      await page.waitForSelector('#libraryDlg:not(.hidden) #presetNewCustomMarker');
+      await page.click('#presetNewCustomMarker');
+      await page.waitForSelector('#customCopyBase');
+
+      // Tweak from PageRuler 26616, toggle kDa block pill, toggle reference star, check live SVG schematic
+      await page.selectOption('#customCopyBase', 'pr26616');
+      await page.click('#customBandPalette [data-cband="120"]'); // add 120 kDa
+      await page.click('#customMarkerPreview [data-cref="120"]'); // mark 120 as reference
+      await page.fill('#customMarkerName', 'Lab Custom 120');
+
+      const diag = await page.evaluate(() => {
+        const svg = document.querySelector('#customMiniDiagram svg');
+        const refLines = svg ? svg.querySelectorAll('line[stroke="#d97706"]').length : 0;
+        const chips = document.querySelectorAll('#customMarkerPreview > span').length;
+        return { hasSvg: !!svg, refLines, chips };
+      });
+      assert.equal(diag.hasSvg, true);
+      assert(diag.refLines >= 4, 'expected reference band highlighted in orange in schematic');
+      assert.equal(diag.chips, 11);
+
+      await page.click('#saveCustomMarker');
+      await page.waitForSelector('#presetLadderSelect');
+
+      // Configure default preset and save
+      await page.fill('#presetName', '本室默认排版');
+      await page.selectOption('#presetFontFamily', 'Helvetica');
+      await page.fill('#presetFontPt', '8');
+      await page.selectOption('#presetDpi', '300');
+      await page.selectOption('#presetLaneNum', 'sample');
+      const checked = await page.isChecked('#presetMakeDefault');
+      if (!checked) await page.check('#presetMakeDefault');
+      await page.click('#savePreset');
+      await page.click('#libraryDlg .dlg-x');
+
+      const startBadge = await page.textContent('#startPresetEntry');
+      assert(startBadge.includes('本室默认排版'));
+
+      // Load fresh synthetic experiment and verify default preset was auto-applied!
+      await page.evaluate(async () => {
+        await BApp.addFiles(WBDemo.files(WBDemo.cutSession()));
+      });
+      if (await page.isVisible('#tourOk')) await page.click('#tourOk');
+      const applied = await page.evaluate(() => ({
+        font: BApp.S.style.fontFamily,
+        pt: BApp.S.style.fontPt,
+        dpi: BApp.S.style.dpi,
+        laneNumbers: BApp.S.style.laneNumbers,
+        laneNumberMode: BApp.S.style.laneNumberMode,
+        ladderName: ProteinLadders.get(BApp.S.blots[0].ladderId)?.name
+      }));
+      assert.equal(applied.font, 'Helvetica');
+      assert.equal(applied.pt, 8);
+      assert.equal(applied.dpi, 300);
+      assert.equal(applied.laneNumbers, true);
+      assert.equal(applied.laneNumberMode, 'sample');
+      assert.equal(applied.ladderName, 'Lab Custom 120');
+    });
+
+    // Advance demo project to Step 5 so we can test all figure & export features
+    await page.evaluate(async () => {
+      if (!BApp.S) await BApp.addFiles(WBDemo.files(WBDemo.cutSession()));
+      await BApp.ensurePrepared();
+      BApp.makeBoxes();
+      BApp.S.step = 5;
+      BApp.commit();
+      UI.openStep(5);
+    });
+    if (await page.isVisible('#tourOk')) await page.click('#tourOk');
+    if (await page.isVisible('#updateNoticeDismiss')) await page.click('#updateNoticeDismiss');
+    await page.waitForSelector('#preview svg image[data-row]');
+
+    await check('hyphen-tolerant Marker chooser search (161-0377 / 26610 / LC5800)', async () => {
+      await page.evaluate(() => UI.openStep(4));
+      await page.locator('.ladder-search-btn').first().click();
+      await page.waitForSelector('#markerModelDlg:not(.hidden)');
+      await page.fill('#markerModelSearch', '161-0377');
+      assert.equal(await page.locator('#markerModelResults [data-model-id="br_ppx"]').count(), 1);
+      await page.fill('#markerModelSearch', '26610');
+      assert.equal(await page.locator('#markerModelResults [data-model-id="pr26610"]').count(), 1);
+      await page.click('#markerModelCancel');
+      await page.evaluate(() => UI.openStep(5));
+    });
+
+    await check('manual lane-name line breaks (Shift+Enter & button, 0° and 45°, template & PPTX)', async () => {
+      await page.evaluate(() => UI.openEd('lane', 1));
+      await page.waitForSelector('#floatEd:not(.hidden)');
+      await page.fill('#floatEd', 'M');
+      await page.keyboard.press('Enter'); // advances to lane 2!
+      await page.waitForFunction(() => document.activeElement?.id === 'floatEd');
+      await page.keyboard.type('Treat A');
+      await page.keyboard.press('Shift+Enter');
+      await page.keyboard.type('10 uM');
+      await page.keyboard.press('Enter'); // saves lane 2 and advances to lane 3
+      await page.keyboard.type('KO');
+      await page.click('#fedBar [data-fz="br"]');
+      await page.keyboard.type('24 h');
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Escape');
+
+      const stateCheck = await page.evaluate(() => {
+        BApp.S.style.labelAngle = '45';
+        BApp.commit();
+        const fig = BRender.build(false);
+        return {
+          l1: BApp.S.lanes[0].name,
+          l2: BApp.S.lanes[1].name,
+          l3: BApp.S.lanes[2].name,
+          hasPptxLines: fig.svg.includes('data-pptx-lines="1"')
+        };
+      });
+      assert.equal(stateCheck.l1, 'M');
+      assert.equal(stateCheck.l2, 'Treat A\n10 uM');
+      assert.equal(stateCheck.l3, 'KO\n24 h');
+      assert.equal(stateCheck.hasPptxLines, true);
+
+      // Verify PPTX export preserves multiline lane name paragraphs
+      const pptxText = await page.evaluate(async () => {
+        const blob = await PPTX.build();
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        return new TextDecoder('latin1').decode(bytes);
+      });
+      assert(pptxText.includes('Treat A') && pptxText.includes('10 uM'));
+    });
+
+    await check('lane numbering mode: skip Marker from 1 vs all sequential vs original lane #', async () => {
+      const nums = await page.evaluate(() => {
+        const readTopNums = () => {
+          const fig = BRender.build(false);
+          const doc = new DOMParser().parseFromString(fig.svg, 'image/svg+xml');
+          return [...doc.querySelectorAll('svg > text')].map(t => t.textContent).filter(t => /^\d+$/.test(t));
+        };
+        BApp.S.style.laneNumbers = true;
+        BApp.S.style.laneNumberMode = 'sample';
+        const sampleNums = readTopNums(); // lane 1 is 'M', so numbered lanes start at 1 for lane 2, total N-1!
+        BApp.S.style.laneNumberMode = 'all';
+        const allNums = readTopNums();
+        BApp.S.lanes[1].hidden = true; // hide lane 2
+        BApp.S.style.laneNumberMode = 'col';
+        const colNums = readTopNums();
+        BApp.S.lanes[1].hidden = false;
+        BApp.S.style.laneNumberMode = 'sample';
+        BApp.commit();
+        return { sampleNums, allNums, colNums };
+      });
+      assert.equal(nums.sampleNums[0], '1');
+      assert.equal(nums.sampleNums.length, nums.allNums.length - 1);
+      assert.equal(nums.colNums.includes('2'), false);
+      assert.equal(nums.colNums[0], '1');
+      assert.equal(nums.colNums[1], '3');
+    });
+
+    await check('group-line drag across 45° tilted lane names sweeping past outermost lane', async () => {
+      const box = await page.evaluate(() => {
+        const hits = [...document.querySelectorAll('#preview g[data-edit="lane"] [data-lane-hit]')];
+        const r0 = hits[0].getBoundingClientRect(), rLast = hits[hits.length - 1].getBoundingClientRect();
+        return {
+          x0: r0.left + r0.width / 2,
+          y0: r0.top + r0.height / 2,
+          xEnd: rLast.right + 48, // sweep well past the last lane!
+          yEnd: rLast.top - 15,
+          expectedLast: +hits[hits.length - 1].closest('g[data-edit="lane"]').dataset.j
+        };
+      });
+      await page.mouse.move(box.x0, box.y0);
+      await page.mouse.down();
+      await page.mouse.move(box.xEnd, box.yEnd, { steps: 6 });
+      await page.mouse.up();
+      await page.waitForSelector('#floatTa:not(.hidden)');
+      await page.keyboard.press('Escape');
+      const grp = await page.evaluate(() => BApp.S.groups[BApp.S.groups.length - 1]);
+      assert.equal(grp.from, 1);
+      assert.equal(grp.to, box.expectedLast);
+    });
+
+    await check('target-band arrow placement pierces upper region box & free text box; draggable popovers remember position', async () => {
+      // Cover the first row completely with a region box AND a free text box
+      await page.evaluate(() => {
+        const fig = UI.lastFig(), r = fig.sourceRegions[0];
+        const bx = WBNotes.addBox(r, { x: r.x, y: r.y, w: r.w, h: r.h });
+        bx.text = 'Region A'; bx.zoom = 3;
+        const tx = WBNotes.addText(r.row, r.column, 0.5, 0.5);
+        tx.text = 'Overlay text'; tx.bg = 'white'; tx.border = true;
+        BApp.commit();
+      });
+      await page.click('#btnAddArrow');
+      const targetPt = await page.evaluate(() => {
+        const img = document.querySelector('#preview image[data-row]');
+        const r = img.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, arrowsBefore: BApp.S.arrows.length };
+      });
+      await page.mouse.click(targetPt.x, targetPt.y);
+      const afterArrow = await page.evaluate(() => ({
+        arrowsAfter: BApp.S.arrows.length,
+        popOpen: !document.getElementById('popover').classList.contains('hidden')
+      }));
+      assert.equal(afterArrow.arrowsAfter, targetPt.arrowsBefore + 1);
+      assert.equal(afterArrow.popOpen, true);
+
+      // Drag #popover header and verify position is remembered when reopened
+      const gripBox = await page.locator('#popover > h4.pop-grip-head').boundingBox();
+      await page.mouse.move(gripBox.x + 30, gripBox.y + 10);
+      await page.mouse.down();
+      await page.mouse.move(gripBox.x + 120, gripBox.y + 70, { steps: 5 });
+      await page.mouse.up();
+      const movedPos = await page.evaluate(() => {
+        const p = document.getElementById('popover');
+        return { left: p.style.left, top: p.style.top };
+      });
+      await page.click('#paOk');
+      await page.click('#preview g[data-edit="arrow"]');
+      const reopenedPos = await page.evaluate(() => {
+        const p = document.getElementById('popover');
+        return { left: p.style.left, top: p.style.top };
+      });
+      assert.equal(reopenedPos.left, movedPos.left);
+      assert.equal(reopenedPos.top, movedPos.top);
+      await page.click('#paOk');
+    });
+
+    await check('zoom-inset docking (right / column-bottom / left), free drag, reset & 4-format parity + splitSvgRasters multi-column', async () => {
+      await page.evaluate(() => BApp.setMode(null));
+      // Click the enlarged inset on the figure to open NoteUI popover
+      await page.click('#preview [data-note-inset]');
+      await page.waitForSelector('#notePopover:not(.hidden) #noteInsetPos');
+
+      const geomRight = await page.evaluate(() => UI.lastFig().noteHits.find(h => h.kind === 'inset'));
+      assert(geomRight.x > 0);
+
+      // Switch to column-bottom
+      await page.click('#noteInsetPos [data-inset-pos="bottom"]');
+      const geomBottom = await page.evaluate(() => {
+        const f = UI.lastFig(), ins = f.noteHits.find(h => h.kind === 'inset');
+        const maxRowBot = Math.max(...f.rowBoxes.filter(r => r.columnId === 'main').map(r => r.y + r.h));
+        return { ins, maxRowBot };
+      });
+      assert(geomBottom.ins.y > geomBottom.maxRowBot, 'column-bottom inset must sit below all rows in the column');
+
+      // Switch to left
+      await page.click('#noteInsetPos [data-inset-pos="left"]');
+      const geomLeft = await page.evaluate(() => UI.lastFig().noteHits.find(h => h.kind === 'inset'));
+      assert(geomLeft.x < 0, 'left-docked inset must sit at negative x');
+      await page.click('#noteDone');
+
+      // Drag enlarged inset directly on the figure preview
+      const insRect = await page.locator('#preview [data-note-inset]').boundingBox();
+      await page.mouse.move(insRect.x + insRect.width / 2, insRect.y + insRect.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(insRect.x + insRect.width / 2 + 35, insRect.y + insRect.height / 2 + 24, { steps: 5 });
+      await page.mouse.up();
+
+      const dragged = await page.evaluate(() => {
+        const a = BApp.S.notes.find(n => n.kind === 'box');
+        return { dx: a.insetDx, dy: a.insetDy };
+      });
+      assert(Math.abs(dragged.dx) > 3 && Math.abs(dragged.dy) > 3);
+
+      // Add a 2nd layout column and move one row to it so multi-column <g transform="translate(dx,0)"> is active!
+      const multiExport = await page.evaluate(async () => {
+        const col2 = BApp.addColumn();
+        const secondRow = BApp.S.rows.filter(r => !r.hidden)[1];
+        if (secondRow) BApp.moveToColumn(secondRow, col2.id);
+        BApp.activeColumn = 'main';
+        BApp.commit();
+        const fig = BRender.build(false);
+        const split = Export.splitSvgRasters(fig.svg, fig.w, fig.h);
+        const vectorHasImage = split.steps.filter(s => s.kind === 'vector').some(s => /<image\b/i.test(s.svg));
+        const canvas = await Export.svgToCanvas(fig.svg, fig.w, fig.h, 300);
+        const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+        let darkPixels = 0, leftHalfDark = 0, rightHalfDark = 0;
+        for (let y = 0; y < canvas.height; y += 2) {
+          for (let x = 0; x < canvas.width; x += 2) {
+            const k = (y * canvas.width + x) * 4;
+            if (data[k] < 220) {
+              darkPixels++;
+              if (x < canvas.width / 2) leftHalfDark++; else rightHalfDark++;
+            }
+          }
+        }
+        const pptxBlob = await PPTX.build();
+        let hugeErr = '';
+        try { await Export.svgToCanvas(fig.svg, 20000, 20000, 1200); } catch (e) { hugeErr = e.message; }
+        return {
+          rasterCount: split.rasters.length,
+          vectorHasImage,
+          darkPixels,
+          leftHalfDark,
+          rightHalfDark,
+          pptxSize: pptxBlob.size,
+          hugeErr
+        };
+      });
+      assert(multiExport.rasterCount >= 3, 'expected rasters from both columns + zoom inset extracted');
+      assert.equal(multiExport.vectorHasImage, false, 'no vector SVG step may ever contain <image>');
+      assert(multiExport.leftHalfDark > 50 && multiExport.rightHalfDark > 50, 'both columns must render real band pixels');
+      assert(multiExport.pptxSize > 5000);
+      assert(multiExport.hugeErr.length > 5);
+
+      // Reset inset offset via popover button
+      await page.click('#preview [data-note-inset]');
+      await page.click('#noteInsetReset');
+      const resetState = await page.evaluate(() => {
+        const a = BApp.S.notes.find(n => n.kind === 'box');
+        return { dx: a.insetDx, dy: a.insetDy };
+      });
+      assert.equal(resetState.dx, undefined);
+      assert.equal(resetState.dy, undefined);
+      await page.click('#noteDone');
+    });
+
+    await check('plain-language effective DPI guidance + preflight 1-click "Export editable PPT" + bilingual switch', async () => {
+      await page.evaluate(() => {
+        BApp.S.style.mmPerLane = 15; // force low effective DPI (< 300)
+        BApp.commit();
+      });
+      await page.waitForSelector('#dpiLine.is-low #btnSafePptx');
+      const zhDpiText = await page.textContent('#dpiLine');
+      assert(zhDpiText.includes('文字线条') && zhDpiText.includes('可编辑 PPT'));
+
+      // Toggle English and back to Chinese to verify zero bilingual residue
+      await page.click('#btnLang');
+      const enDpiText = await page.textContent('#dpiLine');
+      assert(enDpiText.includes('Effective band resolution') && enDpiText.includes('Export editable PPT'));
+      await page.click('#btnLang');
+      assert((await page.textContent('#dpiLine')).includes('原图条带有效清晰度'));
+
+      // Trigger PNG export -> preflight opens -> click 1-click "改导可编辑 PPT"
+      const downloads = [];
+      await page.evaluate(() => {
+        window.__testDownloads = [];
+        Export.download = (blob, name) => { window.__testDownloads.push({ name, size: blob.size }); };
+      });
+      await page.click('#btnPNG');
+      await page.waitForSelector('#preflightDlg:not(.hidden) [data-pf-pptx]');
+      await page.click('#preflightDlg [data-pf-pptx]');
+      await page.waitForFunction(() => window.__testDownloads.length === 1);
+      const dl = await page.evaluate(() => window.__testDownloads[0]);
+      assert(dl.name.endsWith('.pptx') && dl.size > 5000);
+      assert.equal(await page.evaluate(() => document.getElementById('preflightDlg').classList.contains('hidden')), true);
+    });
+
+    assert.equal(pageErrors.length, 0, 'unexpected page errors: ' + pageErrors.join(' | '));
+  } finally {
+    await ctx.close();
+  }
+  return results;
+}

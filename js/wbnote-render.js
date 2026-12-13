@@ -56,7 +56,9 @@
    }else grow(box.x,box.y,box.x+box.w,box.y+box.h);
    hits.push({id:a.id,kind:'label',...box,spanW:W,spanH:row?row.h:H,spanY:row?row.y:0});
   }
-  const insetX=W+right+10;
+  const insetRightBase=W+right+10,insetLeftBase=-left-10;
+  let rightInsetY=0,leftInsetY=0;
+  const bottomBaseY=Math.max(H,bottom),bottomRows=[];
   for(const a of notes.filter(a=>a.kind==='box')){
    const row=App.row(a.row),sg=row.segs.find(s=>App.boxId(s)===a.box),pc=App.pieceOf(row,sg),bounds=N.bounds(a,row,sg);if(!bounds)continue;
    const clipped=regions.filter(r=>r.row===a.row&&r.box===a.box).map(r=>{const u0=Math.max(bounds.u0,r.u0),u1=Math.min(bounds.u1,r.u1),v0=Math.max(bounds.v0,r.v0),v1=Math.min(bounds.v1,r.v1);if(u1<=u0||v1<=v0)return null;return{r,b:{u0,u1,v0,v1},x:r.x+(u0-r.u0)/(r.u1-r.u0)*r.w,y:r.y+(v0-r.v0)/(r.v1-r.v0)*r.h,w:(u1-u0)/(r.u1-r.u0)*r.w,h:(v1-v0)/(r.v1-r.v0)*r.h};}).filter(Boolean);
@@ -69,13 +71,55 @@
     if(P)g+=`<rect data-note-handle="${a.id}" x="${f(q.x+q.w-2)}" y="${f(q.y+q.h-2)}" width="4" height="4" fill="#fff" stroke="#2f6feb" stroke-width=".6"/>`;
     grow(q.x,a.text?Math.min(q.y,ly-size):q.y,Math.max(q.x+q.w,a.text?lx+measure(label,size,wt):q.x),Math.max(q.y+q.h,a.text?ly+size*.3:q.y));hits.push({id:a.id,kind:'box',region:q.r,...q});
    }els.push(wrap(a,g));
-   if(zoom){let xx=insetX,maxH=0;const yy=Math.max(insetY,byId.get(a.row).y),caption=a.text?`${a.text} (×${zoom})`:`×${zoom}`;
-    for(const [i,q]of clipped.entries()){const w=q.w*zoom,h=q.h*zoom,id=`note_${a.id}_${i}`,href=forPPT?'':N.raster(row,sg,q.b,Math.max(.35,App.segPitch(sg)/(60*zoom)));
-     if(forPPT)slices.push({id,row,sg,pc,...q.b});els.push(`<rect x="${f(xx)}" y="${f(yy)}" width="${f(w)}" height="${f(h)}" fill="#fff"/>`);
-     els.push(`<image ${forPPT?`data-pptx-image="${id}" `:''}x="${f(xx)}" y="${f(yy)}" width="${f(w)}" height="${f(h)}" preserveAspectRatio="none" href="${href}" xlink:href="${href}"/>`);
-     els.push(`<rect x="${f(xx)}" y="${f(yy)}" width="${f(w)}" height="${f(h)}" fill="none" stroke="${FT.color(a.color)}" stroke-width="${f(S.style.lineWidthPt)}"/>`);xx+=w+2;maxH=Math.max(maxH,h);
+   if(zoom){
+    const pos=N.insetPos?N.insetPos(a.insetPos):'right';
+    const caption=a.text?`${a.text} (×${zoom})`:`×${zoom}`;
+    const stripW=clipped.reduce((s,q,idx)=>s+q.w*zoom+(idx?2:0),0);
+    const maxH=Math.max(...clipped.map(q=>q.h*zoom));
+    const capW=measure(caption,size,wt),unitW=Math.max(stripW,capW),totalH=maxH+size*1.6;
+    let baseX,baseY;
+    if(pos==='bottom'){
+     const gapX=pt*1.6,gapY=pt*1.1,spanW=Math.max(W,unitW);
+     const wantX=Math.max(0,Math.min(clipped[0].x,spanW-unitW));
+     let rowIdx=0,chosenX=wantX;
+     while(true){
+      const br=bottomRows[rowIdx]||(bottomRows[rowIdx]={items:[],maxH:0});
+      const collides=x=>br.items.some(it=>!(x+unitW+gapX<=it.x||x>=it.x+it.w+gapX));
+      if(!collides(wantX)){chosenX=wantX;break;}
+      const cands=[0,...br.items.map(it=>it.x+it.w+gapX)].filter(x=>x>=0&&x+unitW<=spanW+0.01&&!collides(x)).sort((p,q)=>Math.abs(p-wantX)-Math.abs(q-wantX));
+      if(cands.length){chosenX=cands[0];break;}
+      rowIdx++;
+     }
+     let rowTop=bottomBaseY+gapY;
+     for(let r=0;r<rowIdx;r++)rowTop+=bottomRows[r].maxH+gapY;
+     baseX=chosenX;baseY=rowTop;
+     bottomRows[rowIdx].items.push({x:chosenX,w:unitW});
+     bottomRows[rowIdx].maxH=Math.max(bottomRows[rowIdx].maxH,totalH);
+    }else if(pos==='left'){
+     baseX=insetLeftBase-unitW;
+     baseY=Math.max(leftInsetY,byId.get(a.row).y);
+     leftInsetY=baseY+maxH+size*2.3;
+    }else{
+     baseX=insetRightBase;
+     baseY=Math.max(rightInsetY,byId.get(a.row).y);
+     rightInsetY=baseY+maxH+size*2.3;
     }
-    els.push(wrap(a,text(caption,insetX,yy+maxH+size*1.3,size,'start',` fill="${FT.color(a.color)}"`,wt)));grow(insetX,yy,Math.max(xx-2,insetX+measure(caption,size,wt)),yy+maxH+size*1.6);insetY=yy+maxH+size*2.3;
+    const dx=Number.isFinite(+a.insetDx)?+a.insetDx:0,dy=Number.isFinite(+a.insetDy)?+a.insetDy:0;
+    const ix=baseX+dx,iy=baseY+dy;
+    let xx=ix,ig='';
+    for(const [i,q]of clipped.entries()){
+     const w=q.w*zoom,h=q.h*zoom,id=`note_${a.id}_${i}`,href=forPPT?'':N.raster(row,sg,q.b,Math.max(.35,App.segPitch(sg)/(60*zoom)));
+     if(forPPT)slices.push({id,row,sg,pc,...q.b});
+     ig+=`<rect x="${f(xx)}" y="${f(iy)}" width="${f(w)}" height="${f(h)}" fill="#fff"/>`;
+     ig+=`<image ${forPPT?`data-pptx-image="${id}" `:''}x="${f(xx)}" y="${f(iy)}" width="${f(w)}" height="${f(h)}" preserveAspectRatio="none" href="${href}" xlink:href="${href}"/>`;
+     ig+=`<rect x="${f(xx)}" y="${f(iy)}" width="${f(w)}" height="${f(h)}" fill="none" stroke="${FT.color(a.color)}" stroke-width="${f(S.style.lineWidthPt)}"${a.dash!==false?' stroke-dasharray="2 1.5"':''}/>`;
+     xx+=w+2;
+    }
+    ig+=text(caption,ix,iy+maxH+size*1.3,size,'start',` fill="${FT.color(a.color)}"`,wt);
+    if(P)ig+=`<rect data-note-inset="${a.id}" x="${f(ix)}" y="${f(iy)}" width="${f(unitW)}" height="${f(totalH)}" fill="transparent"/>`;
+    els.push(P?`<g data-edit="note" data-note="${a.id}" data-note-inset-group="${a.id}" class="ed">${ig}</g>`:ig);
+    grow(ix,iy,ix+unitW,iy+totalH);
+    hits.push({id:a.id,kind:'inset',x:ix,y:iy,w:unitW,h:totalH});
    }
   }
   for(const a of notes.filter(a=>a.kind==='text')){

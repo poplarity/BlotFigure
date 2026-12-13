@@ -56,30 +56,298 @@
     return new Blob([keep[0], ...parts, ...keep.slice(1)], { type: 'image/png' });
   }
 
-  function svgToCanvas(svg, wPt, hPt, dpi) {
+  const liveCanvases = new Map();
+  function rememberCanvas(href, canvas) {
+    if (!href || !canvas) return;
+    if (liveCanvases.size > 400) liveCanvases.clear();
+    liveCanvases.set(href, canvas);
+  }
+  function unescapeXml(s) {
+    return s.replace(/&(amp|quot|apos|lt|gt);/g, (_, k) => ({ amp: '&', quot: '"', apos: "'", lt: '<', gt: '>' }[k]));
+  }
+  function loadImageSrc(src) {
     return new Promise((resolve, reject) => {
-      const scale = dpi / 72;
       const img = new Image();
-      const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
-      img.onload = () => {
-        const c = document.createElement('canvas');
-        c.width = Math.round(wPt * scale); c.height = Math.round(hPt * scale);
-        const ctx = c.getContext('2d');
-        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(img, 0, 0, c.width, c.height);
-        URL.revokeObjectURL(url);
-        resolve(c);
+      img.onload = async () => {
+        try {
+          if (typeof img.decode === 'function') await img.decode().catch(() => {});
+          resolve(img);
+        } catch (err) { reject(err); }
+      };
+      img.onerror = () => reject(new Error(L('条带图像解码失败', 'Could not decode band raster')));
+      img.src = src;
+    });
+  }
+  function loadSvgBlob(svgText) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const url = URL.createObjectURL(new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' }));
+      img.onload = async () => {
+        try {
+          if (typeof img.decode === 'function') await img.decode().catch(() => {});
+          resolve({ img, revoke: () => URL.revokeObjectURL(url) });
+        } catch (err) {
+          URL.revokeObjectURL(url);
+          reject(err);
+        }
       };
       img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(L('SVG 栅格化失败', 'Could not rasterise the SVG'))); };
       img.src = url;
     });
+  }
+  function parsePureTranslate(tr) {
+    const m = String(tr || '').trim().match(/^translate\(\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?:[\s,]+([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?))?\s*\)$/i);
+    if (!m) return null;
+    const tx = parseFloat(m[1]), ty = m[2] != null ? parseFloat(m[2]) : 0;
+    return Number.isFinite(tx) && Number.isFinite(ty) ? { tx, ty } : null;
+  }
+  /* Safari/WebKit can paint an SVG Blob onto a canvas before finishing the async decode of
+   * embedded <image href="data:..."> elements, leaving only vector annotations on a blank white
+   * canvas (affecting both PNG and TIFF exports). Firefox also stalls on multi-megabyte data:
+   * attributes in SVG XML. Strip <image> payloads before parsing, composite the rasters directly
+   * onto the export canvas (supporting multi-column <g transform="translate(...)"> offsets and
+   * document-ordered layering), and draw only lightweight pure-vector SVG overlays. */
+  function splitSvgRasters(svg, wPt, hPt) {
+    const rawSources = [];
+    const lite = String(svg).replace(/<image\b([^>]*)>/g, (full, rawAttrs) => {
+      const selfClose = rawAttrs.endsWith('/');
+      const attrs = selfClose ? rawAttrs.slice(0, -1) : rawAttrs;
+      let href = '';
+      const rest = attrs.replace(/\s+(?:xlink:)?href\s*=\s*(?:"([^"]*)"|'([^']*)')/g, (_, dq, sq) => {
+        if (!href) {
+          const val = dq != null ? dq : sq;
+          href = val.includes('&') ? unescapeXml(val) : val;
+        }
+        return '';
+      });
+      if (!href) return full;
+      const idx = rawSources.length;
+      rawSources.push(href);
+      return `<image data-bf-raster="${idx}"${rest}${selfClose ? '/' : ''}>`;
+    });
+    if (!rawSources.length) return { steps: [{ kind: 'vector', svg }], rasters: [], viewBox: null, rootPar: '' };
+
+    const doc = new DOMParser().parseFromString(lite, 'image/svg+xml');
+    const root = doc.documentElement;
+    if (!root || doc.querySelector('parsererror')) return { steps: [{ kind: 'vector', svg }], rasters: [], viewBox: null, rootPar: '' };
+
+    const num = (el, k, def = 0) => {
+      const v = el.getAttribute(k);
+      if (v == null || v === '') return def;
+      const n = parseFloat(v);
+      return Number.isFinite(n) ? n : def;
+    };
+    const parseVB = (el, fw, fh) => {
+      const vb = (el.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+      return vb.length === 4 && vb.every(Number.isFinite) && vb[2] > 0 && vb[3] > 0
+        ? { x: vb[0], y: vb[1], w: vb[2], h: vb[3] }
+        : { x: 0, y: 0, w: fw, h: fh };
+    };
+    const viewBox = parseVB(root, wPt, hPt);
+    const rootPar = (root.getAttribute('preserveAspectRatio') || '').trim();
+    const rasterByEl = new Map();
+    let validRasters = 0;
+
+    for (const imgEl of Array.from(root.querySelectorAll('image[data-bf-raster]'))) {
+      const idx = +imgEl.getAttribute('data-bf-raster');
+      const src = rawSources[idx];
+      let p = imgEl.parentElement, nestedSvg = null, ok = true;
+      let txInNested = 0, tyInNested = 0, txOuter = 0, tyOuter = 0;
+      if (imgEl.hasAttribute('transform')) {
+        const ownTr = parsePureTranslate(imgEl.getAttribute('transform'));
+        if (!ownTr) ok = false;
+        else { txInNested += ownTr.tx; tyInNested += ownTr.ty; }
+      }
+      while (ok && p && p !== root) {
+        const tag = p.localName;
+        if (tag === 'defs' || tag === 'clipPath' || tag === 'mask' || tag === 'pattern') { ok = false; break; }
+        if (p.hasAttribute('transform')) {
+          const tr = parsePureTranslate(p.getAttribute('transform'));
+          if (!tr) { ok = false; break; }
+          if (nestedSvg) { txOuter += tr.tx; tyOuter += tr.ty; }
+          else { txInNested += tr.tx; tyInNested += tr.ty; }
+        }
+        if (tag === 'svg') {
+          if (nestedSvg) { ok = false; break; }
+          nestedSvg = p;
+        }
+        p = p.parentElement;
+      }
+      if (!ok) {
+        imgEl.removeAttribute('data-bf-raster');
+        imgEl.setAttribute('href', src);
+        imgEl.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', src);
+        continue;
+      }
+      const rx = num(imgEl, 'x', 0) + (nestedSvg ? txInNested : txInNested + txOuter);
+      const ry = num(imgEl, 'y', 0) + (nestedSvg ? tyInNested : tyInNested + tyOuter);
+      const rw = num(imgEl, 'width', 0), rh = num(imgEl, 'height', 0);
+      const par = (imgEl.getAttribute('preserveAspectRatio') || '').trim();
+      if (!(rw > 0 && rh > 0)) { rasterByEl.set(imgEl, null); continue; }
+      if (nestedSvg) {
+        const nx = num(nestedSvg, 'x', 0) + txOuter, ny = num(nestedSvg, 'y', 0) + tyOuter;
+        const nw = num(nestedSvg, 'width', 0), nh = num(nestedSvg, 'height', 0);
+        const nvb = parseVB(nestedSvg, nw, nh);
+        const r = nw > 0 && nh > 0 ? { src, rx, ry, rw, rh, par, clip: { x: nx, y: ny, w: nw, h: nh, vb: nvb } } : null;
+        if (r) validRasters++;
+        rasterByEl.set(nestedSvg.children.length === 1 ? nestedSvg : imgEl, r);
+      } else {
+        validRasters++;
+        rasterByEl.set(imgEl, { src, rx, ry, rw, rh, par, clip: null });
+      }
+    }
+
+    if (!validRasters) return { steps: [{ kind: 'vector', svg }], rasters: [], viewBox: null, rootPar: '' };
+
+    for (const ch of Array.from(root.children)) {
+      if (ch.localName === 'defs') continue;
+      if (ch.localName === 'rect') {
+        const fill = (ch.getAttribute('fill') || '').trim().toLowerCase();
+        const stroke = (ch.getAttribute('stroke') || 'none').trim().toLowerCase();
+        if ((fill === '#fff' || fill === '#ffffff' || fill === 'white') && stroke === 'none') {
+          const bx = num(ch, 'x', 0), by = num(ch, 'y', 0), bw = num(ch, 'width', 0), bh = num(ch, 'height', 0);
+          if (Math.abs(bx - viewBox.x) <= 0.5 && Math.abs(by - viewBox.y) <= 0.5 && Math.abs(bw - viewBox.w) <= 1 && Math.abs(bh - viewBox.h) <= 1) {
+            ch.remove();
+          }
+        }
+      }
+      break;
+    }
+
+    const hasRasterDesc = new Set();
+    for (const el of rasterByEl.keys()) {
+      let cur = el.parentElement;
+      while (cur && cur !== root) { hasRasterDesc.add(cur); cur = cur.parentElement; }
+    }
+    const defsNodes = Array.from(root.children).filter(ch => ch.localName === 'defs');
+    const serializer = new XMLSerializer();
+    const steps = [], rasters = [];
+    let vecNodes = [];
+    const flushVector = () => {
+      if (!vecNodes.length) return;
+      const shell = root.cloneNode(false);
+      for (const d of defsNodes) shell.appendChild(d.cloneNode(true));
+      for (const n of vecNodes) shell.appendChild(n);
+      vecNodes = [];
+      steps.push({ kind: 'vector', svg: serializer.serializeToString(shell) });
+    };
+    const wrapInChain = (leaf, chain) => {
+      let cur = leaf;
+      for (let i = chain.length - 1; i >= 0; i--) {
+        const w = chain[i].cloneNode(false);
+        w.appendChild(cur);
+        cur = w;
+      }
+      return cur;
+    };
+    const walk = (node, chain) => {
+      if (node.localName === 'defs') return;
+      if (rasterByEl.has(node)) {
+        flushVector();
+        const r = rasterByEl.get(node);
+        if (r) { rasters.push(r); steps.push({ kind: 'raster', raster: r }); }
+        return;
+      }
+      if (!hasRasterDesc.has(node)) {
+        vecNodes.push(wrapInChain(node.cloneNode(true), chain));
+        return;
+      }
+      const next = chain.concat(node);
+      for (const sub of Array.from(node.children)) walk(sub, next);
+    };
+    for (const ch of Array.from(root.children)) walk(ch, []);
+    flushVector();
+
+    return { steps, rasters, viewBox, rootPar };
+  }
+
+  const MAX_CANVAS_SIDE = 16384, MAX_CANVAS_PIXELS = 67108864;
+  async function svgToCanvas(svg, wPt, hPt, dpi) {
+    const scale = dpi / 72;
+    const cwPx = Math.max(1, Math.round(wPt * scale)), chPx = Math.max(1, Math.round(hPt * scale));
+    if (cwPx > MAX_CANVAS_SIDE || chPx > MAX_CANVAS_SIDE || cwPx * chPx > MAX_CANVAS_PIXELS) {
+      throw new Error(L('导出图片像素尺寸超过浏览器画布上限，请改选 300 dpi、减小每道宽度，或直接导出可编辑 PPT / SVG', 'Image dimensions exceed browser canvas limits; try 300 dpi, narrower lanes, or export editable PPT / SVG'));
+    }
+    const c = document.createElement('canvas');
+    c.width = cwPx;
+    c.height = chPx;
+    const ctx = c.getContext('2d');
+    if (!ctx) throw new Error(L('浏览器无法分配导出画布，请改用 300 dpi 或导出可编辑 PPT / SVG', 'Could not allocate export canvas; try 300 dpi or export editable PPT / SVG'));
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.imageSmoothingQuality = 'high';
+
+    const { steps, rasters, viewBox, rootPar } = splitSvgRasters(svg, wPt, hPt);
+
+    let sx = 1, sy = 1, ox = 0, oy = 0;
+    const resolved = new Map();
+    if (rasters.length && viewBox) {
+      if (rootPar === 'none') {
+        sx = c.width / viewBox.w; sy = c.height / viewBox.h;
+        ox = -viewBox.x * sx; oy = -viewBox.y * sy;
+      } else {
+        const s = Math.min(c.width / viewBox.w, c.height / viewBox.h);
+        sx = s; sy = s;
+        ox = (c.width - viewBox.w * s) / 2 - viewBox.x * s;
+        oy = (c.height - viewBox.h * s) / 2 - viewBox.y * s;
+      }
+      for (const r of rasters) {
+        if (resolved.has(r.src)) continue;
+        const cached = liveCanvases.get(r.src);
+        if (cached && cached.width > 0 && cached.height > 0) {
+          resolved.set(r.src, { el: cached, w: cached.width, h: cached.height });
+        } else {
+          const im = await loadImageSrc(r.src);
+          resolved.set(r.src, { el: im, w: im.naturalWidth || im.width, h: im.naturalHeight || im.height });
+        }
+      }
+    }
+
+    const drawRaster = r => {
+      const bmp = resolved.get(r.src);
+      if (!bmp || !(bmp.w > 0 && bmp.h > 0)) return;
+      if (r.clip) {
+        const cl = r.clip, vb = cl.vb;
+        const cx = ox + cl.x * sx, cy = oy + cl.y * sy, cw = cl.w * sx, ch = cl.h * sy;
+        const vx0 = Math.max(r.rx, vb.x), vy0 = Math.max(r.ry, vb.y);
+        const vx1 = Math.min(r.rx + r.rw, vb.x + vb.w), vy1 = Math.min(r.ry + r.rh, vb.y + vb.h);
+        if (vx1 <= vx0 || vy1 <= vy0) return;
+        const sX = ((vx0 - r.rx) / r.rw) * bmp.w, sY = ((vy0 - r.ry) / r.rh) * bmp.h;
+        const sW = ((vx1 - vx0) / r.rw) * bmp.w, sH = ((vy1 - vy0) / r.rh) * bmp.h;
+        const dX = cx + ((vx0 - vb.x) / vb.w) * cw, dY = cy + ((vy0 - vb.y) / vb.h) * ch;
+        const dW = ((vx1 - vx0) / vb.w) * cw, dH = ((vy1 - vy0) / vb.h) * ch;
+        ctx.drawImage(bmp.el, sX, sY, sW, sH, dX, dY, dW, dH);
+      } else {
+        let dx = ox + r.rx * sx, dy = oy + r.ry * sy, dw = r.rw * sx, dh = r.rh * sy;
+        if (r.par !== 'none') {
+          const fit = Math.min(dw / bmp.w, dh / bmp.h);
+          const fw = bmp.w * fit, fh = bmp.h * fit;
+          dx += (dw - fw) / 2; dy += (dh - fh) / 2; dw = fw; dh = fh;
+        }
+        ctx.drawImage(bmp.el, 0, 0, bmp.w, bmp.h, dx, dy, dw, dh);
+      }
+    };
+
+    for (const step of steps) {
+      if (step.kind === 'raster') {
+        drawRaster(step.raster);
+      } else {
+        const { img, revoke } = await loadSvgBlob(step.svg);
+        try {
+          ctx.drawImage(img, 0, 0, c.width, c.height);
+        } finally {
+          revoke();
+        }
+      }
+    }
+    return c;
   }
 
   // texts: PNG text chunks, e.g. {Software, Description}
   async function exportPNG(svg, wPt, hPt, dpi, name, texts) {
     const c = await svgToCanvas(svg, wPt, hPt, dpi);
     const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+    if (!blob) throw new Error(L('导出图片分辨率过大，浏览器无法生成 PNG，请改用 300 dpi 或减小每道宽度后重试', 'Image is too large for this browser to encode as PNG; try 300 dpi or narrower lanes'));
     download(await pngDecorate(blob, dpi, texts), name);
   }
 
@@ -162,5 +430,5 @@
     download(new Blob(['<?xml version="1.0" encoding="UTF-8"?>\n' + svg], { type: 'image/svg+xml' }), name);
   }
 
-  G.Export = { download, exportPNG, exportTIFF, exportSVG, svgToCanvas, pngDecorate, encodeTiffGray };
+  G.Export = { download, exportPNG, exportTIFF, exportSVG, svgToCanvas, splitSvgRasters, rememberCanvas, pngDecorate, encodeTiffGray };
 })(window);

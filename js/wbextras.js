@@ -36,25 +36,191 @@
       });
     }catch(e){if($('projectLibrary'))$('projectLibrary').textContent=L('浏览器缓存不可用。仍可用「保存项目 / 打开项目」接着编辑。','Browser storage is unavailable. Save/open project files to continue later.');}
   }
-  function presets(){
-    const list=App.presets();
-    show(L('常用排版预设','Typography & layout presets'),`<p class="hint">${L('保存字号、栏宽、导出分辨率和常用 Marker 型号（不含具体泳道名与条件名）。应用后可撤销。','Save font sizes, lane width, export DPI and preferred Marker model (without lane/condition labels). Applying a preset can be undone.')}</p><div class="field inline"><input id="presetName" placeholder="${L('预设名称，例如：单栏 85 mm','Preset name, e.g. single column 85 mm')}"><button id="savePreset" class="btn primary" ${!App.S?'disabled':''}>${L('保存当前参数','Save current settings')}</button></div><div id="presetList">${list.map(p=>`<div class="library-card" data-preset="${esc(p.id)}"><div class="project-info"><b>${esc(p.name)}</b><small>${p.style?.fontPt} pt · ${p.style?.mmPerLane} mm/${L('泳道','lane')} · ${p.style?.dpi} dpi</small></div><button class="btn sm apply-preset" ${!App.S?'disabled':''}>${L('应用','Apply')}</button><button class="btn sm export-preset">${L('导出','Export')}</button><button class="x delete-preset">×</button></div>`).join('')}</div><label class="btn sm">${L('导入预设文件','Import preset file')}<input id="presetImport" type="file" accept=".json" hidden></label>`);
-    $('savePreset').onclick=()=>{App.savePreset($('presetName').value);presets();};
-    dlg.querySelectorAll('[data-preset]').forEach(card=>{const p=list.find(p=>p.id===card.dataset.preset);card.querySelector('.apply-preset').onclick=()=>{App.applyPreset(p);close();say(L('已应用预设（Ctrl+Z 撤销）','Preset applied (Ctrl+Z to undo)'));};card.querySelector('.delete-preset').onclick=()=>{App.deletePreset(p.id);presets();};card.querySelector('.export-preset').onclick=()=>G.Export.download(new Blob([JSON.stringify({...p,blotfigPreset:1},null,2)],{type:'application/json'}),'blot_parameter_preset.json');});
-    $('presetImport').onchange=async e=>{try{const p=JSON.parse(await e.target.files[0].text());if(p.blotfigPreset!==1||!p.style||!p.name)throw new Error(L('请选择 BlotFigure 参数预设文件','Choose a BlotFigure parameter preset file'));const all=App.presets();p.id='preset_'+Date.now();all.push(p);G.PrefStorage.setItem('blotfig.parameterPresets',JSON.stringify(all));presets();}catch(err){say(err.message);}};
+  const COMMON_WB_KDA=[300,250,200,180,170,150,140,130,120,116,100,95,75,72,70,66,55,52,50,45,43,40,37,35,30,26,25,20,17,15,12,10,6.5,3.5];
+  const shortLadderName=id=>{const l=id&&G.ProteinLadders.get(id);return l?G.ProteinLadders.label(l).replace(/\s*\([^)]*\)$/,'').trim():'';};
+  function presets(preselectedLadderId){
+    const list=App.presets(),defId=App.defaultPresetId?.()||null,defPreset=App.defaultPreset?.()||null;
+    const baseStyle=App.S?App.S.style:(defPreset?.style||App.defaultStyle());
+    const curLadder=preselectedLadderId||(App.S?.blots.find(b=>b.ladderId)?.ladderId)||(defPreset?.ladderId)||G.ProteinLadders.favorites()[0]||'';
+    const curLaneNum=baseStyle.laneNumbers?(['all','sample','col'].includes(baseStyle.laneNumberMode)?baseStyle.laneNumberMode:'all'):'off';
+    const curMwUnit=['kDa','kDa-inline','none'].includes(baseStyle.mwUnit)?baseStyle.mwUnit:(baseStyle.unitHeader===false?'none':'kDa');
+    const fonts=Object.keys(G.FigureText?.fonts||{Arial:1,Helvetica:1,'Times New Roman':1,Calibri:1,Cambria:1});
+    const ladderOpts=`<option value="">${L('— 不指定默认 Marker —','— No default Marker —')}</option>`+G.ProteinLadders.ordered().map(l=>`<option value="${esc(l.id)}"${l.id===curLadder?' selected':''}>${G.ProteinLadders.isFavorite(l.id)?'★ ':''}${esc(G.ProteinLadders.label(l))} (${l.sizes.length})</option>`).join('');
+    const defBanner=defPreset
+      ?`<div class="preset-default-banner is-on"><span>★ ${L('新实验默认自动套用：','Auto-applied to new experiments: ')}<b>${esc(defPreset.name)}</b></span><button type="button" class="btn sm ghost" id="clearDefaultPreset">${L('取消默认','Clear default')}</button></div>`
+      :`<div class="preset-default-banner">${L('提示：勾选「设为新实验默认」或点已有预设的「☆ 设为默认」，以后每次导入新实验都会自动套用你的常用 Marker、字体与分辨率。','Tip: tick "Use as default for new experiments" or star any saved preset below so future imports adopt your lab Marker, font and DPI automatically.')}</div>`;
+    show(L('常用排版预设','Typography & layout presets'),`<p class="hint">${L('保存字体字号、每道宽度、导出分辨率和实验室常用 Marker 型号（不含具体泳道名与条件名）。应用到当前图后可 Ctrl+Z 撤销。','Save font sizes, lane width, export DPI and preferred Marker model (without lane/condition labels). Applying a preset can be undone.')}</p>${defBanner}<div class="preset-builder-box"><div class="field inline"><input id="presetName" placeholder="${L('预设名称，例如：实验室默认 / 单栏 85 mm','Preset name, e.g. Lab default / Single column')}" value="${!App.S&&defPreset?esc(defPreset.name):''}"><label class="switch"><input type="checkbox" id="presetMakeDefault"${!defId||(!App.S&&defPreset)?' checked':''}><span>${L('设为新实验默认','Default for new experiments')}</span></label><button id="savePreset" class="btn primary">${App.S?L('保存当前参数','Save settings'):L('保存默认预设','Save preset')}</button></div><details class="preset-quick-form"${!App.S||preselectedLadderId?' open':''}><summary>${App.S?L('展开核对或修改要保存的 Marker / 字体 / 分辨率明细','Review or customise Marker, font & DPI details before saving'):L('选择常用 Marker、字体字号与导出分辨率','Choose preferred Marker, typography & export DPI')}</summary><div class="preset-form-grid"><label class="preset-field preset-field-wide"><span>${L('常用蛋白 Marker','Preferred Marker')}</span><div class="field inline" style="margin:0"><select id="presetLadderSelect" style="flex:1;min-width:0">${ladderOpts}</select><button type="button" class="btn sm" id="presetNewCustomMarker">${L('+ 自定义型号…','+ Custom Marker…')}</button></div></label><label class="preset-field"><span>${L('字体','Font')}</span><select id="presetFontFamily">${fonts.map(f=>`<option value="${esc(f)}"${(baseStyle.fontFamily||'Arial')===f?' selected':''}>${esc(f)}</option>`).join('')}</select></label><label class="preset-field"><span>${L('全局字号 (pt)','Font size (pt)')}</span><input type="number" id="presetFontPt" class="num" min="4" max="14" step="0.5" value="${baseStyle.fontPt||7}"></label><label class="preset-field"><span>${L('每泳道宽 (mm)','Lane width (mm)')}</span><input type="number" id="presetMmPerLane" class="num" min="2" max="15" step="0.5" value="${baseStyle.mmPerLane||5}"></label><label class="preset-field"><span>${L('导出分辨率','Export DPI')}</span><select id="presetDpi">${[300,600,1200].map(d=>`<option value="${d}"${(+baseStyle.dpi||600)===d?' selected':''}>${d} dpi</option>`).join('')}</select></label><label class="preset-field"><span>${L('分子量单位','MW unit')}</span><select id="presetMwUnit"><option value="kDa"${curMwUnit==='kDa'?' selected':''}>${L('kDa（顶部标题）','kDa (header)')}</option><option value="kDa-inline"${curMwUnit==='kDa-inline'?' selected':''}>${L('每条带带 kDa','kDa on each band')}</option><option value="none"${curMwUnit==='none'?' selected':''}>${L('不显示单位','None')}</option></select></label><label class="preset-field"><span>${L('泳道编号','Lane numbers')}</span><select id="presetLaneNum"><option value="off"${curLaneNum==='off'?' selected':''}>${L('默认不编号','Off')}</option><option value="sample"${curLaneNum==='sample'?' selected':''}>${L('跳过 Marker 从 1 编号','Skip Marker, from 1')}</option><option value="all"${curLaneNum==='all'?' selected':''}>${L('全部连续（1, 2…）','All lanes (1, 2…)')}</option><option value="col"${curLaneNum==='col'?' selected':''}>${L('保留原泳道号','Original lane #')}</option></select></label></div></details></div><div id="presetList">${list.map(p=>{
+      const isDef=p.id===defId,mk=shortLadderName(p.ladderId);
+      return `<div class="library-card${isDef?' is-default-preset':''}" data-preset="${esc(p.id)}"><div class="project-info"><b>${isDef?'★ ':''}${esc(p.name)}</b><small>${esc(p.style?.fontFamily||'Arial')} · ${p.style?.fontPt||7} pt · ${p.style?.mmPerLane||5} mm/${L('道','lane')} · ${p.style?.dpi||600} dpi${mk?' · '+esc(mk):''}</small></div><button type="button" class="btn sm default-preset${isDef?' on':''}" aria-pressed="${isDef}" title="${isDef?L('取消新实验默认自动套用','Stop auto-applying to new experiments'):L('设为新实验默认自动套用','Auto-apply to every new experiment')}">${isDef?L('★ 默认','★ Default'):L('☆ 设为默认','☆ Set default')}</button><button type="button" class="btn sm apply-preset" ${!App.S?'disabled':''}>${L('应用','Apply')}</button><button type="button" class="btn sm export-preset">${L('导出','Export')}</button><button type="button" class="x delete-preset" aria-label="${L('删除预设','Delete preset')}">×</button></div>`;
+    }).join('')}</div><div class="actions" style="justify-content:flex-start;margin-top:8px"><label class="btn sm">${L('导入预设文件','Import preset file')}<input id="presetImport" type="file" accept=".json" hidden></label></div>`);
+    if($('clearDefaultPreset'))$('clearDefaultPreset').onclick=()=>{App.setDefaultPreset(null);presets();};
+    $('presetNewCustomMarker').onclick=()=>customMarker(null,lad=>presets(lad.id));
+    $('savePreset').onclick=()=>{
+      const formOpen=$('presetLadderSelect')&&dlg.querySelector('.preset-quick-form')?.open;
+      const makeDefault=!!$('presetMakeDefault')?.checked;
+      let saved;
+      if(!App.S||formOpen){
+        const lnVal=$('presetLaneNum').value,mwU=$('presetMwUnit').value,ladId=$('presetLadderSelect').value||null;
+        const stylePatch={
+          fontFamily:$('presetFontFamily').value||'Arial',
+          fontPt:Math.max(4,Math.min(14,+$('presetFontPt').value||7)),
+          mmPerLane:Math.max(2,Math.min(15,+$('presetMmPerLane').value||5)),
+          dpi:+($('presetDpi').value)||600,
+          mwUnit:mwU,
+          unitHeader:mwU==='kDa',
+          laneNumbers:lnVal!=='off',
+          laneNumberMode:lnVal==='off'?'all':lnVal
+        };
+        const editId=!App.S&&defPreset&&$('presetName').value.trim()===defPreset.name?defPreset.id:undefined;
+        saved=App.savePreset($('presetName').value||L('实验室默认预设','Lab default preset'),{id:editId,style:stylePatch,ladderId:ladId,makeDefault});
+        if(ladId&&makeDefault&&!G.ProteinLadders.isFavorite(ladId))G.ProteinLadders.toggleFavorite(ladId);
+      }else{
+        saved=App.savePreset($('presetName').value);
+        if(saved&&makeDefault)App.setDefaultPreset(saved.id);
+      }
+      presets();
+      say(makeDefault?L('已保存预设并设为新实验默认自动套用','Preset saved as default for new experiments'):L('预设已保存','Preset saved'));
+    };
+    dlg.querySelectorAll('[data-preset]').forEach(card=>{
+      const p=list.find(p=>p.id===card.dataset.preset);
+      card.querySelector('.default-preset').onclick=()=>{
+        const next=p.id===defId?null:p.id;
+        App.setDefaultPreset(next);
+        presets();
+        say(next?L(`已将「${p.name}」设为新实验默认预设`,`"${p.name}" will auto-apply to new experiments`):L('已取消新实验默认预设','Cleared default preset'));
+      };
+      card.querySelector('.apply-preset').onclick=()=>{App.applyPreset(p);close();say(L('已应用预设（Ctrl+Z 撤销）','Preset applied (Ctrl+Z to undo)'));};
+      card.querySelector('.delete-preset').onclick=()=>{App.deletePreset(p.id);presets();};
+      card.querySelector('.export-preset').onclick=()=>G.Export.download(new Blob([JSON.stringify({...p,blotfigPreset:1},null,2)],{type:'application/json'}),'blot_parameter_preset.json');
+    });
+    $('presetImport').onchange=async e=>{try{const p=JSON.parse(await e.target.files[0].text());if(p.blotfigPreset!==1||!p.style||!p.name)throw new Error(L('请选择 BlotFigure 参数预设文件','Choose a BlotFigure parameter preset file'));const all=App.presets();p.id='preset_'+Date.now();all.push(p);G.PrefStorage.setItem('blotfig.parameterPresets',JSON.stringify(all));App.emit('preset');presets();}catch(err){say(err.message);}};
   }
-  function customMarker(targetBlot){
-    if(!App.S)return;const b=targetBlot||App.blot(App.viewBlot)||App.S.blots[0];
+  function customMarker(targetBlot,onSaved){
+    const hasProject=!!App.S;
+    const b=hasProject?(targetBlot||App.blot(App.viewBlot)||App.S.blots[0]):null;
     const saved=G.ProteinLadders.custom();
-    show(L('自定义 Marker','Custom marker'),`${saved.length?`<p class="hint">${L(`已保存 ${saved.length} 个型号，可从 Marker 列表顶部「我的 Marker」重复选择。`,`${saved.length} models saved. Reuse them from Custom at the top of the marker list.`)}</p>`:''}<p>${L('复制包装或说明书上的条带大小，粘贴在这里即可。','Copy the band sizes from the package or datasheet and paste them here.')}</p><div class="field"><label>${L('名称（可不填）','Name (optional)')}</label><input id="customMarkerName" placeholder="${L('我的 Marker','My marker')}"></div><div class="field"><label>${L('条带大小 · kDa','Band sizes · kDa')}</label><textarea id="customMarkerSizes" rows="3" placeholder="250kDa, 150kDa, 100kDa, 75, 50, 37, 25, 20, 15, 10"></textarea><span class="hint">${L('空格、逗号、换行均可，可带 kDa 或 Da 单位；顺序不限，也可以只有一条。','Spaces, commas or new lines, with optional kDa or Da units; any order. A single band is also accepted.')}</span></div><div class="marker-import-preview" id="customMarkerPreview"></div><p class="hint" id="customMarkerError"></p><div class="actions"><label class="btn sm">${L('从文件导入','Import a file')}<input id="customMarkerFile" type="file" accept=".txt,.csv,.json" hidden></label><button class="btn sm" id="exportCustomMarkers" ${saved.length?'':'disabled'}>${L('备份我的 Marker','Back up my markers')}</button><button class="btn sm" id="markerTemplate">${L('下载填写示例','Download example')}</button><button class="btn primary" id="saveCustomMarker" disabled>${L('保存并使用','Save and use')}</button></div>`);
-    let definitions=null;
-    const preview=()=>{definitions=null;try{const sizes=G.ProteinLadders.parseSizes($('customMarkerSizes').value);$('customMarkerPreview').innerHTML=sizes.map(k=>`<span>${k} kDa</span>`).join('');$('customMarkerError').textContent=L(`将按从大到小保存 ${sizes.length} 条，应用到${App.blotName(b)}。`,`Save ${sizes.length} bands in descending order for ${App.blotName(b)}.`);$('saveCustomMarker').disabled=false;}catch(e){$('customMarkerPreview').innerHTML='';$('customMarkerError').textContent=$('customMarkerSizes').value.trim()?e.message:'';$('saveCustomMarker').disabled=true;}};
+    const baseOpts=`<option value="">${L('— 从空白积木点选，或选相近内置型号微调 —','— Start from blank blocks, or pick a similar ladder to tweak —')}</option>`+G.ProteinLadders.ordered().map(l=>`<option value="${esc(l.id)}">${esc(G.ProteinLadders.label(l))} (${l.sizes.length})</option>`).join('');
+    show(L('自定义 Marker 构建器','Custom Marker builder'),`${saved.length?`<p class="hint">${L(`本机已保存 ${saved.length} 个自定义型号，可在第 4 步列表顶部「我的 Marker」随时复用。`,`${saved.length} custom models saved locally; reuse them from Custom at the top of the Marker list.`)}</p>`:''}<div class="custom-marker-grid"><div class="custom-marker-main"><div class="field inline"><label style="flex:1;min-width:170px">${L('名称（可不填）','Name (optional)')}<input id="customMarkerName" placeholder="${L('如：实验室三色预染 10–180 kDa','e.g. Lab 3-color 10–180 kDa')}"></label><label style="flex:1.2;min-width:200px">${L('从相近型号微调（可选）','Start from similar model (optional)')}<select id="customCopyBase">${baseOpts}</select></label></div><div class="field"><label>${L('点选常见分子量积木（kDa，点一下增删）','Click common kDa band blocks to toggle')}</label><div class="preset-band-palette" id="customBandPalette"></div><div class="field inline" style="margin-top:6px"><input id="customSingleBand" type="text" placeholder="${L('补充其他数值（如 18.4 或 14400 Da），回车添加','Add other size (e.g. 18.4 or 14400 Da), press Enter')}" style="flex:1"><button type="button" class="btn sm" id="btnCustomAddBand">${L('添加','Add')}</button><button type="button" class="btn sm ghost" id="btnCustomClearBands">${L('清空','Clear')}</button></div></div><div class="field"><label>${L('条带大小文本（可直接粘贴说明书数值 · kDa / Da）','Band sizes text (or paste from datasheet · kDa / Da)')}</label><textarea id="customMarkerSizes" rows="2" placeholder="250kDa, 150kDa, 100kDa, 75, 50, 37, 25, 20, 15, 10"></textarea></div><div class="field"><label>${L('已选条带（点 ★ 标为彩色/加亮参考带，点 × 移除）','Selected bands (click ★ for coloured/bright reference band, × to remove)')}</label><div class="marker-import-preview" id="customMarkerPreview"></div></div><p class="hint" id="customMarkerError"></p></div><div class="custom-marker-side"><div class="custom-diagram-title">${L('条带分布预览','Band schematic')}</div><div class="custom-mini-diagram" id="customMiniDiagram"></div></div></div><div class="actions"><label class="btn sm">${L('从文件导入','Import file')}<input id="customMarkerFile" type="file" accept=".txt,.csv,.json" hidden></label><button type="button" class="btn sm" id="exportCustomMarkers" ${saved.length?'':'disabled'}>${L('备份我的 Marker','Back up my markers')}</button><button type="button" class="btn sm" id="markerTemplate">${L('下载填写示例','Download example')}</button><span class="flex"></span>${typeof onSaved==='function'?`<button type="button" class="btn sm" id="backToPresets">${L('← 返回预设','← Back to presets')}</button>`:''}<button type="button" class="btn primary" id="saveCustomMarker" disabled>${b&&!onSaved?L('保存并使用','Save and use'):L('保存到本机库','Save to library')}</button></div>`);
+    let definitions=null,currentBands=[],refSet=new Set();
+    const renderDiagram=()=>{
+      const box=$('customMiniDiagram');if(!box)return;
+      if(!currentBands.length){box.innerHTML=`<span class="hint" style="margin:0;text-align:center">${L('点选左侧积木<br>或粘贴数值<br>实时预览条带','Click kDa blocks<br>or paste sizes<br>to preview')}</span>`;return;}
+      const lo=Math.min(...currentBands),hi=Math.max(...currentBands);
+      const logLo=Math.log(Math.max(0.5,lo)),logHi=Math.log(Math.max(lo+0.5,hi)),span=Math.max(0.25,logHi-logLo);
+      const lines=currentBands.map((v,i)=>{
+        const t=currentBands.length===1?0.5:(logHi-Math.log(Math.max(0.5,v)))/span;
+        const y=12+t*156,isRef=refSet.has(v);
+        const showLbl=currentBands.length<=12||isRef||i===0||i===currentBands.length-1||i%2===0;
+        return `<line x1="10" y1="${y.toFixed(1)}" x2="40" y2="${y.toFixed(1)}" stroke="${isRef?'#d97706':'#2f6feb'}" stroke-width="${isRef?'3':'2'}" stroke-linecap="round"/>`+(showLbl?`<text x="45" y="${(y+3).toFixed(1)}" font-size="8.5" font-weight="${isRef?'700':'500'}" fill="${isRef?'#b45309':'#334155'}">${v}</text>`:'');
+      }).join('');
+      box.innerHTML=`<svg viewBox="0 0 86 180" role="img" aria-label="kDa"><rect x="6" y="4" width="38" height="172" rx="4" fill="#f1f5f9" stroke="#cbd5e1"/>${lines}</svg>`;
+    };
+    const renderPalette=()=>{
+      const pal=$('customBandPalette');if(!pal)return;
+      const active=new Set(currentBands);
+      pal.innerHTML=COMMON_WB_KDA.map(v=>`<button type="button" class="preset-band-pill${active.has(v)?' on':''}" data-cband="${v}" aria-pressed="${active.has(v)}">${v}</button>`).join('');
+      pal.querySelectorAll('[data-cband]').forEach(btn=>btn.onclick=()=>{
+        const v=+btn.dataset.cband;
+        const next=active.has(v)?currentBands.filter(x=>x!==v):currentBands.concat([v]);
+        if(!next.includes(v))refSet.delete(v);
+        setBands(next,true);
+      });
+    };
+    const renderChips=()=>{
+      const host=$('customMarkerPreview');if(!host)return;
+      // Keep exactly one <span> per band (buttons inside, no nested spans) for clean DOM & test compatibility.
+      host.innerHTML=currentBands.map(k=>{
+        const isRef=refSet.has(k);
+        return `<span class="custom-band-chip${isRef?' is-ref':''}">${k} kDa<button type="button" class="chip-ref-btn${isRef?' on':''}" data-cref="${k}" title="${L('标为彩色/加亮参考带','Toggle coloured/bright reference band')}" aria-label="${L('参考带','Reference')} ${k}">★</button><button type="button" class="chip-del-btn" data-cdel="${k}" aria-label="${L('移除','Remove')} ${k}">×</button></span>`;
+      }).join('');
+      host.querySelectorAll('[data-cref]').forEach(btn=>btn.onclick=()=>{const k=+btn.dataset.cref;if(refSet.has(k))refSet.delete(k);else refSet.add(k);renderChips();renderDiagram();});
+      host.querySelectorAll('[data-cdel]').forEach(btn=>btn.onclick=()=>{const k=+btn.dataset.cdel;refSet.delete(k);setBands(currentBands.filter(x=>x!==k),true);});
+    };
+    const updateStatusText=()=>{
+      if(currentBands.length){
+        $('customMarkerError').textContent=b&&!onSaved
+          ?L(`将按从大到小保存 ${currentBands.length} 条带${refSet.size?`（含 ${refSet.size} 条参考带 ★）`:''}，并应用到${App.blotName(b)}。`,`Save ${currentBands.length} bands${refSet.size?` (${refSet.size} reference ★)`:''} in descending order for ${App.blotName(b)}.`)
+          :L(`将按从大到小保存 ${currentBands.length} 条带${refSet.size?`（含 ${refSet.size} 条参考带 ★）`:''}到本机 Marker 库。`,`Save ${currentBands.length} bands${refSet.size?` (${refSet.size} reference ★)`:''} to local Marker library.`);
+        $('saveCustomMarker').disabled=false;
+      }else{
+        $('customMarkerError').textContent='';
+        $('saveCustomMarker').disabled=true;
+      }
+    };
+    function setBands(arr,syncText){
+      definitions=null;
+      currentBands=[...new Set((arr||[]).map(Number).filter(v=>Number.isFinite(v)&&v>0&&v<=2000))].sort((a,c)=>c-a);
+      for(const r of [...refSet])if(!currentBands.includes(r))refSet.delete(r);
+      if(syncText)$('customMarkerSizes').value=currentBands.join(', ');
+      renderPalette();renderChips();renderDiagram();updateStatusText();
+    }
+    const preview=()=>{
+      definitions=null;
+      const raw=$('customMarkerSizes').value;
+      if(!raw.trim()){currentBands=[];renderPalette();renderChips();renderDiagram();$('customMarkerError').textContent='';$('saveCustomMarker').disabled=true;return;}
+      try{
+        const sizes=G.ProteinLadders.parseSizes(raw);
+        currentBands=sizes;
+        for(const r of [...refSet])if(!currentBands.includes(r))refSet.delete(r);
+        renderPalette();renderChips();renderDiagram();updateStatusText();
+      }catch(e){
+        currentBands=[];renderPalette();$('customMarkerPreview').innerHTML='';renderDiagram();
+        $('customMarkerError').textContent=raw.trim()?e.message:'';
+        $('saveCustomMarker').disabled=true;
+      }
+    };
+    renderPalette();renderDiagram();
+    $('customCopyBase').onchange=e=>{
+      const lad=e.target.value&&G.ProteinLadders.get(e.target.value);
+      if(!lad){refSet.clear();setBands([],true);return;}
+      refSet=new Set((lad.ref||[]).map(Number));
+      if(!$('customMarkerName').value.trim())$('customMarkerName').value=G.ProteinLadders.label(lad).replace(/\s*\([^)]*\)$/,'').trim()+L(' 自定义',' custom');
+      setBands(lad.sizes,true);
+    };
+    const addSingle=()=>{
+      const inp=$('customSingleBand'),raw=inp.value.trim();if(!raw)return;
+      try{const sizes=G.ProteinLadders.parseSizes(raw);setBands(currentBands.concat(sizes),true);inp.value='';}
+      catch(e){$('customMarkerError').textContent=e.message;}
+    };
+    $('btnCustomAddBand').onclick=addSingle;
+    $('customSingleBand').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();addSingle();}};
+    $('btnCustomClearBands').onclick=()=>{refSet.clear();$('customCopyBase').value='';setBands([],true);};
     $('customMarkerSizes').oninput=preview;
-    $('customMarkerFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const ds=G.ProteinLadders.parseImport(await f.text(),f.name);$('customMarkerName').value=ds[0].name||'';$('customMarkerSizes').value=ds[0].sizes.join(', ');preview();definitions=ds;if(ds.length>1)$('customMarkerError').textContent=L(`将导入 ${ds.length} 个型号，先使用第一个。`,`Import ${ds.length} models and use the first.`);}catch(err){$('customMarkerError').textContent=err.message;}};
+    $('customMarkerFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const ds=G.ProteinLadders.parseImport(await f.text(),f.name);$('customMarkerName').value=ds[0].name||'';refSet=new Set((ds[0].ref||[]).map(Number));$('customMarkerSizes').value=ds[0].sizes.join(', ');preview();definitions=ds;if(ds.length>1)$('customMarkerError').textContent=L(`将导入 ${ds.length} 个型号，先使用第一个。`,`Import ${ds.length} models and use the first.`);}catch(err){$('customMarkerError').textContent=err.message;}};
     $('markerTemplate').onclick=()=>G.Export.download(new Blob(['kDa\n250\n150\n100\n75\n50\n37\n25\n20\n15\n10\n'],{type:'text/csv'}),'marker_example.csv');
     $('exportCustomMarkers').onclick=()=>G.Export.download(new Blob([JSON.stringify({ladders:G.ProteinLadders.custom()},null,2)],{type:'application/json'}),'my_protein_markers.json');
-    $('saveCustomMarker').onclick=async()=>{const saveButton=$('saveCustomMarker');saveButton.disabled=true;try{const ds=definitions||[{name:$('customMarkerName').value,sizes:G.ProteinLadders.parseSizes($('customMarkerSizes').value)}];ds[0].name=$('customMarkerName').value;const ladders=ds.map(d=>G.ProteinLadders.saveCustom(d.name,d.sizes,{ref:d.ref}));App.setLadder(b,ladders[0].id);App.commit();const persisted=await G.ProteinLadders.flush();if(saveButton.isConnected)close();say(persisted?L('已缓存到本机；下次从「我的 Marker」直接选择。换电脑可导出备份。','Saved locally; reuse it from Custom next time. Export a backup for another computer.'):L('浏览器不允许保存：本次仍可使用，请备份 Marker 文件以便下次导入。','Storage is unavailable: usable in this session; back up the marker file to import next time.'));}catch(e){if(saveButton.isConnected){$('customMarkerError').textContent=e.message;saveButton.disabled=false;}}};
+    if($('backToPresets'))$('backToPresets').onclick=()=>presets();
+    $('saveCustomMarker').onclick=async()=>{
+      if($('customSingleBand')?.value.trim())addSingle();
+      const saveButton=$('saveCustomMarker');saveButton.disabled=true;
+      try{
+        const ds=definitions||[{name:$('customMarkerName').value,sizes:currentBands.length?currentBands:G.ProteinLadders.parseSizes($('customMarkerSizes').value),ref:[...refSet]}];
+        ds[0].name=$('customMarkerName').value;
+        if(!definitions)ds[0].ref=[...refSet];
+        const ladders=ds.map(d=>G.ProteinLadders.saveCustom(d.name,d.sizes,{ref:d.ref}));
+        if(b&&!onSaved){App.setLadder(b,ladders[0].id);App.commit();}
+        const persisted=await G.ProteinLadders.flush();
+        if(typeof onSaved==='function'){onSaved(ladders[0]);say(L(`已保存自定义型号「${ladders[0].name}」`,`Saved custom Marker "${ladders[0].name}"`));return;}
+        if(saveButton.isConnected)close();
+        say(persisted?L('已缓存到本机；下次从「我的 Marker」直接选择。换电脑可导出备份。','Saved locally; reuse it from Custom next time. Export a backup for another computer.'):L('浏览器不允许保存：本次仍可使用，请备份 Marker 文件以便下次导入。','Storage is unavailable: usable in this session; back up the marker file to import next time.'));
+      }catch(e){if(saveButton.isConnected){$('customMarkerError').textContent=e.message;saveButton.disabled=false;}}
+    };
   }
+  const startPresetRow=document.createElement('div');startPresetRow.id='startPresetEntry';startPresetRow.className='start-preset-entry';
+  $('feSub')?.after(startPresetRow);
+  function renderStartPresetEntry(){
+    const def=App.defaultPreset?.()||null;
+    if(def){
+      const mk=shortLadderName(def.ladderId);
+      startPresetRow.innerHTML=`<span class="start-preset-badge">★ ${L('新实验默认预设：','Default preset: ')}<b>${esc(def.name)}</b>${L('（',' (')}${esc(def.style?.fontFamily||'Arial')} · ${def.style?.fontPt||7} pt · ${def.style?.dpi||600} dpi${mk?' · '+esc(mk):''}${L('）',')')}</span><button type="button" class="link" id="btnStartPreset">${L('修改预设','Edit presets')}</button>`;
+    }else{
+      startPresetRow.innerHTML=`<span>★</span><button type="button" class="link" id="btnStartPreset">${L('设置实验室常用默认预设（Marker / 字体字号 / 分辨率，新实验自动套用）…','Set lab default preset (Marker, font & DPI — auto-applied to new experiments)…')}</button>`;
+    }
+    const btn=$('btnStartPreset');if(btn)btn.onclick=()=>presets();
+  }
+  renderStartPresetEntry();
+  App.on(what=>{if(['preset','loaded','empty'].includes(what))renderStartPresetEntry();});
+  G.addEventListener('blotfigure-markers-changed',renderStartPresetEntry);
   // The existing thumbnail/group controls live in the central workspace in step 1.
   const gallery=document.createElement('div');gallery.id='imageGallery';gallery.className='image-gallery';
   gallery.innerHTML=`<div class="gallery-top"><b>${L('整理这一批图片','Organise these pictures')}</b><button class="btn primary sm" id="galleryDone">${L('确认分组，继续 →','Confirm groups and continue →')}</button></div><p class="hint">${L('点图片在右侧放大查看；拖到另一组即可移动。勾选后可批量整理。','Click a picture to inspect it on the right. Drag between groups, or select several to organise together.')}</p>`;
@@ -83,6 +249,6 @@
   App.on(what=>{if(['loaded','change','select','empty'].includes(what))updateGallery();});updateGallery();
   ['btnHistory','btnHistoryStart','cacheStatus'].forEach(id=>$(id).onclick=history);
   $('btnPresets').onclick=presets;$('btnCustomMarker').onclick=()=>customMarker();
-  G.I18N?.onChange(()=>{renderGroupGuide();updateStatus();updateGallery();gallery.querySelector('.gallery-top b').textContent=L('整理这一批图片','Organise these pictures');gallery.querySelector(':scope > .hint').textContent=L('点图片在右侧放大查看；拖到另一组即可移动。勾选后可批量整理。','Click a picture to inspect it on the right. Drag between groups, or select several to organise together.');});
+  G.I18N?.onChange(()=>{renderGroupGuide();updateStatus();updateGallery();renderStartPresetEntry();gallery.querySelector('.gallery-top b').textContent=L('整理这一批图片','Organise these pictures');gallery.querySelector(':scope > .hint').textContent=L('点图片在右侧放大查看；拖到另一组即可移动。勾选后可批量整理。','Click a picture to inspect it on the right. Drag between groups, or select several to organise together.');});
   G.Extras={newProject,importFiles,archiveCurrent,history,presets,customMarker};
 })(window);

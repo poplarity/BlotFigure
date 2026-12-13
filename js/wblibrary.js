@@ -107,14 +107,43 @@
     if(App.projectId===projectId)App.projectName=name.trim()||App.projectName;
   }));
   App.dropDraft = async () => {clearTimeout(App.draftTimer);const m=await App.peekDraft();if(m)await App.deleteHistory(legacyId(m));};
-  const PRESETS='blotfig.parameterPresets';
+  const PRESETS='blotfig.parameterPresets', DEFAULT_PRESET='blotfig.defaultPresetId';
   App.presets=()=>{try{return JSON.parse(G.PrefStorage.getItem(PRESETS)||'[]');}catch(e){return[];}};
-  App.savePreset=name=>{
-    if(!App.S)return null;
-    const preset={id:id(),name:name.trim()||L('我的预设','My preset'),style:clone(App.S.style),defaultLaneCount:App.S.defaultLaneCount||null,ladderId:App.S.blots.find(b=>b.ladderId)?.ladderId||null,ladders:clone(App.customLadders())};
-    G.PrefStorage.setItem(PRESETS,JSON.stringify([...App.presets(),preset]));return preset;
+  App.defaultPresetId=()=>{const pid=G.PrefStorage.getItem(DEFAULT_PRESET)||'';return pid&&App.presets().some(p=>p.id===pid)?pid:null;};
+  App.defaultPreset=()=>{const pid=App.defaultPresetId();return pid?App.presets().find(p=>p.id===pid)||null:null;};
+  App.setDefaultPreset=pid=>{
+    if(pid&&App.presets().some(p=>p.id===pid))G.PrefStorage.setItem(DEFAULT_PRESET,pid);
+    else G.PrefStorage.removeItem(DEFAULT_PRESET);
+    App.emit('preset');return App.defaultPreset();
   };
-  App.applyPreset=p=>{if(!App.S)return;const ids=G.ProteinLadders.importDefinitions(p.ladders||[]),ladderId=ids.get(p.ladderId)||p.ladderId;App.S.style={...App.defaultStyle(),...clone(p.style)};if('defaultLaneCount' in p)App.setDefaultLaneCount(p.defaultLaneCount);if(ladderId&&G.ProteinLadders.get(ladderId))App.S.blots.forEach(b=>App.setLadder(b,ladderId));App.commit();};
-  App.deletePreset=id=>G.PrefStorage.setItem(PRESETS,JSON.stringify(App.presets().filter(p=>p.id!==id)));
+  App.savePreset=(name,spec)=>{
+    if(!App.S&&!spec)return null;
+    const baseStyle=App.S?clone(App.S.style):App.defaultStyle();
+    const style=spec?.style?{...baseStyle,...clone(spec.style)}:baseStyle;
+    const defaultLaneCount=spec&&'defaultLaneCount' in spec?(spec.defaultLaneCount||null):(App.S?.defaultLaneCount||null);
+    const ladderId=spec&&'ladderId' in spec?(spec.ladderId||null):(App.S?.blots.find(b=>b.ladderId)?.ladderId||null);
+    const chosenLad=ladderId?G.ProteinLadders.get(ladderId):null;
+    const ladders=spec?.ladders?clone(spec.ladders):chosenLad?.custom?[clone(chosenLad)]:(App.S?clone(App.customLadders()):[]);
+    const list=App.presets(),existingIdx=spec?.id?list.findIndex(p=>p.id===spec.id):-1;
+    const preset={id:existingIdx>=0?spec.id:id(),name:(name||'').trim()||L('我的预设','My preset'),style,defaultLaneCount,ladderId,ladders};
+    if(existingIdx>=0)list[existingIdx]=preset;else list.push(preset);
+    G.PrefStorage.setItem(PRESETS,JSON.stringify(list));
+    if(spec?.makeDefault)App.setDefaultPreset(preset.id);else App.emit('preset');
+    return preset;
+  };
+  App.applyPreset=p=>{if(!App.S||!p)return;const ids=G.ProteinLadders.importDefinitions(p.ladders||[]),ladderId=ids.get(p.ladderId)||p.ladderId;App.S.style={...App.defaultStyle(),...clone(p.style)};if('defaultLaneCount' in p)App.setDefaultLaneCount(p.defaultLaneCount);if(ladderId&&G.ProteinLadders.get(ladderId))App.S.blots.forEach(b=>App.setLadder(b,ladderId));App.commit();};
+  App.applyDefaultPresetOnCreate=()=>{
+    const p=App.defaultPreset();if(!p||!App.S)return false;
+    const ids=G.ProteinLadders.importDefinitions(p.ladders||[]),ladderId=ids.get(p.ladderId)||p.ladderId;
+    App.S.style={...App.defaultStyle(),...clone(p.style||{})};
+    if(p.defaultLaneCount)App.setDefaultLaneCount(p.defaultLaneCount);
+    if(ladderId&&G.ProteinLadders.get(ladderId))App.S.blots.forEach(b=>App.setLadder(b,ladderId));
+    return true;
+  };
+  App.deletePreset=pid=>{
+    G.PrefStorage.setItem(PRESETS,JSON.stringify(App.presets().filter(p=>p.id!==pid)));
+    if(G.PrefStorage.getItem(DEFAULT_PRESET)===pid)G.PrefStorage.removeItem(DEFAULT_PRESET);
+    App.emit('preset');
+  };
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&App.S)App.saveDraft();});
 })(window);

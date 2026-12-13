@@ -296,9 +296,19 @@
      * or lane names hugging the bands -> conditions above them, then groups ---- */
     let yTop = -st.labelGapPt;
     if (st.laneNumbers) {
-      lanes.forEach((j, i) => { els.push(text(String(i + 1), X.get(j), yTop, lp, 'middle')); });
-      grow(0, yTop - lp, W, yTop);
-      yTop -= lp * 1.25;
+      const mode = ['all', 'sample', 'col'].includes(st.laneNumberMode) ? st.laneNumberMode : 'all';
+      const isMarkerLane = l => !!(l && (l.isMarker === true || (l.isMarker !== false && /^(?:m|mw|marker|markers|ladder|protein\s*marker|蛋白\s*marker)$/i.test(String(l.name || '').trim()))));
+      let seq = 0;
+      lanes.forEach((j, i) => {
+        const l = S.lanes[j - 1];
+        if (mode === 'sample' && isMarkerLane(l)) return;
+        seq++;
+        const num = String(mode === 'col' ? j : mode === 'sample' ? seq : i + 1);
+        const xc = X.get(j), half = measure(num, lp) / 2, v = vertical(num, lp);
+        els.push(text(num, xc, yTop, lp, 'middle'));
+        grow(xc - half, yTop - v.ascent, xc + half, yTop + v.descent);
+      });
+      if (seq > 0) yTop -= lp * 1.25;
     }
     const drawConditions = () => {
       const conditionWidths = { left: 0, right: 0 };
@@ -374,29 +384,49 @@
     const drawLaneNames = () => {
       // placeholders count the lanes shown (hidden ladder lanes skipped), the order bulk paste fills them in (with the
       // lane numbers printed: a dot, not the number twice)
-      const names = lanes.map((j, i) => {const l=S.lanes[j-1];return l.name?(st.laneItalic?{name:l.name,nameRuns:l.nameRuns,italicDefault:true}:FT.label(l)):(P?(st.laneNumbers?'·':String(i+1)):'');});
+      const names = lanes.map((j, i) => {
+        const l = S.lanes[j - 1];
+        return l.name ? { name: l.name, nameRuns: l.nameRuns, italicDefault: !!st.laneItalic } : (P ? (st.laneNumbers ? '·' : String(i + 1)) : '');
+      });
       if (names.some(t => t)) {
         const maxW = Math.max(...names.map((t, i) => measure(t, lp, S.lanes[lanes[i] - 1]?.weight)));
         angle = st.labelAngle === 'auto' ? (maxW <= laneW * 0.92 ? 0 : laneW >= lp * 1.6 ? 45 : 90) : +st.labelAngle;
-        let hMax = lp, anyTilt=angle!==0;
+        let hMax = lp, anyTilt = angle !== 0;
         lanes.forEach((j, i) => {
           const t = names[i]; if (!t) return;
-          const lane=S.lanes[j-1],own=G.NameText.style(lane.nameStyle),size=own.pt||lp,wt=FT.weightOf(lane.weight),tw=measure(t,size,wt),xc=X.get(j),extra=lane.name?'':ph;
-          const la=!lane.name?0:own.angle==='auto'?(tw<=laneW*.92?0:laneW>=size*1.6?45:90):own.angle!=null?+own.angle:angle;
-          const rad=la*Math.PI/180,sn=Math.sin(rad),cs=Math.cos(rad),metrics=FT.metrics(typeof t==='object'?t:{name:t},size,family,false,wt);
-          anyTilt=anyTilt||la!==0;
-          if (la === 0) { els.push(ed(`data-edit="lane" data-j="${j}"`, text(t, xc, yTop, size, 'middle', extra, wt))); grow(xc-tw/2+metrics.left,yTop-Math.max(size,metrics.ascent),xc-tw/2+metrics.right,yTop+metrics.descent);hMax=Math.max(hMax,size*1.3+metrics.descent); }
-          else {
-            const ox = xc + size * 0.35 * sn;
-            els.push(ed(`data-edit="lane" data-j="${j}"`, `<g transform="translate(${f(ox)},${f(yTop)}) rotate(${-la})">${text(t, 0, 0, size, 'start', extra, wt)}</g>`));
-            hMax = Math.max(hMax, metrics.right*sn+Math.max(size,metrics.ascent)*cs);
-            grow(ox-Math.max(size,metrics.ascent)*sn,yTop-metrics.right*sn-Math.max(size,metrics.ascent)*cs,ox+metrics.right*cs+metrics.descent*sn,yTop+metrics.descent*cs);
+          const lane = S.lanes[j - 1], own = G.NameText.style(lane.nameStyle), size = own.pt || lp, wt = FT.weightOf(lane.weight);
+          const metrics = FT.metrics(typeof t === 'object' ? t : { name: t }, size, family, false, wt);
+          const tw = metrics.width, xc = X.get(j), extra = lane.name ? '' : ph;
+          const la = !lane.name ? 0 : own.angle === 'auto' ? (tw <= laneW * .92 ? 0 : laneW >= size * 1.6 ? 45 : 90) : own.angle != null ? +own.angle : angle;
+          const rad = la * Math.PI / 180, sn = Math.sin(rad), cs = Math.cos(rad);
+          const hitAsc = Math.max(size, metrics.ascent), lineCount = metrics.lines ? metrics.lines.length : 1;
+          anyTilt = anyTilt || la !== 0;
+          if (la === 0) {
+            const hx0 = Math.max(0, Math.min(xc - tw / 2 + metrics.left, xc - laneW * 0.46));
+            const hx1 = Math.min(W, Math.max(xc - tw / 2 + metrics.right, xc + laneW * 0.46));
+            const hit = P ? `<rect data-lane-hit="1" x="${f(hx0)}" y="${f(yTop - hitAsc)}" width="${f(Math.max(1, hx1 - hx0))}" height="${f(hitAsc + metrics.descent)}" fill="transparent"/>` : '';
+            els.push(ed(`data-edit="lane" data-j="${j}"`, hit + text(t, xc, yTop, size, 'middle', extra, wt)));
+            grow(xc - tw / 2 + metrics.left, yTop - hitAsc, xc - tw / 2 + metrics.right, yTop + metrics.descent);
+            hMax = Math.max(hMax, hitAsc + size * 0.3 + metrics.descent);
+          } else {
+            const ox = xc + (size * 0.35 + (lineCount - 1) * size * LEAD * 0.5) * sn;
+            const bx0 = Math.max(0, xc - laneW * 0.46), bx1 = Math.min(W, xc + laneW * 0.46);
+            const bh = Math.min(size * 0.9, hitAsc, Math.max(2, tw * sn + hitAsc * cs));
+            const baseHit = P ? `<rect data-lane-hit="1" x="${f(bx0)}" y="${f(yTop - bh)}" width="${f(Math.max(1, bx1 - bx0))}" height="${f(bh)}" fill="transparent"/>` : '';
+            const rotHit = P ? `<rect x="${f(metrics.left)}" y="${f(-hitAsc)}" width="${f(Math.max(0.5, metrics.right - metrics.left))}" height="${f(Math.max(0.5, hitAsc + metrics.descent))}" fill="transparent"/>` : '';
+            els.push(ed(`data-edit="lane" data-j="${j}"`, baseHit + `<g transform="translate(${f(ox)},${f(yTop)}) rotate(${-la})">${rotHit}${text(t, 0, 0, size, 'start', extra, wt)}</g>`));
+            for (const lx of [metrics.left, metrics.right]) for (const ly of [-hitAsc, metrics.descent]) {
+              const gx = ox + lx * cs + ly * sn, gy = yTop - lx * sn + ly * cs;
+              grow(gx, gy, gx, gy);
+              hMax = Math.max(hMax, yTop - gy);
+            }
           }
         });
-        const named = lanes.filter(j => S.lanes[j - 1].name).map(j => measure(S.lanes[j - 1].name, lp, S.lanes[j - 1].weight));
-        if (angle !== 0 && named.length && laneW < lp * 1.15) overlap(L('泳道太窄：即使 90° 泳道名也会重叠，请减小泳道名字号或加宽每道', 'Lanes are too narrow: lane names overlap even at 90°; use a smaller font size for lane names or wider lanes'));
+        const named = lanes.filter(j => S.lanes[j - 1].name).map(j => measure({ name: S.lanes[j - 1].name, nameRuns: S.lanes[j - 1].nameRuns }, lp, S.lanes[j - 1].weight));
+        const maxLines = Math.max(1, ...lanes.filter(j => S.lanes[j - 1].name).map(j => String(S.lanes[j - 1].name).split('\n').length));
+        if (angle !== 0 && named.length && laneW < lp * 1.15 * maxLines) overlap(L('泳道太窄：即使 90° 泳道名也会重叠，请减小泳道名字号或加宽每道', 'Lanes are too narrow: lane names overlap even at 90°; use a smaller font size for lane names or wider lanes'));
         if (angle === 0 && st.labelAngle !== 'auto' && named.length && Math.max(...named) > laneW * 1.02) overlap(L('水平的泳道名互相重叠：改用"自动"或倾斜角度，或减小字号', 'Horizontal lane names overlap: use "Auto" or a tilted angle, or a smaller font size'));
-        yTop -= anyTilt ? hMax + lp * .35 : Math.max(lp*1.3,hMax);
+        yTop -= anyTilt ? hMax + lp * .35 : Math.max(lp * 1.3, hMax);
       }
     };
     if (st.laneNamesAboveConditions === false) { drawLaneNames(); drawConditions(); }

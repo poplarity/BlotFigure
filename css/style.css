@@ -1057,3 +1057,70 @@ button.bf-val:hover{background:#e2e8f0}
 .bf-btn.bf-accent:hover{background:#dbeafe}
 .bf-btn.bf-danger{border-color:#fecaca;background:#fff5f5;color:#dc2626}
 .bf-btn.bf-danger:hover{background:#fee2e2}
+
+/* Phase 2: Draggable popover header, arrow piercing, zoom-inset placement, effective DPI, default presets & visual custom Marker builder */
+.popover > h4.pop-grip-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:-4px -6px 8px;padding:5px 7px;border-radius:7px;background:#f8fafc;border-bottom:1px solid #e2e8f0;cursor:grab;user-select:none}
+.popover > h4.pop-grip-head:focus-visible{outline:2px solid #2f6feb;outline-offset:1px}
+.popover.is-dragging,.popover.is-dragging > h4.pop-grip-head{cursor:grabbing}
+.pop-head-close{border:none;background:transparent;color:#64748b;font-size:15px;line-height:1;padding:2px 5px;border-radius:5px;cursor:pointer;margin-left:auto}
+.pop-head-close:hover{background:#e2e8f0;color:#0f172a}
+
+#preview.arming-arrow .ed[data-edit="note"]{pointer-events:none}
+#preview [data-note-inset]{cursor:grab}
+#preview [data-note-inset]:active{cursor:grabbing}
+
+.box-inset-card{margin:8px 0;padding:8px 10px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;display:flex;flex-direction:column;gap:6px}
+.box-inset-head{display:flex;align-items:center;justify-content:space-between}
+.box-inset-title{font-size:12px;font-weight:600;color:#334155}
+.seg.full{display:flex;width:100%}
+.seg.full button{flex:1}
+.box-inset-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.box-inset-status{font-size:12px;color:#64748b}
+.box-inset-status.is-moved{color:#1d4ed8;font-weight:600}
+
+.dpiline.is-ok,.dpiline.is-low{padding:8px 10px;border-radius:8px;margin:6px 0}
+.dpiline.is-ok{background:#f0fdf4;border:1px solid #bbf7d0}
+.dpiline.is-low{background:#fffbeb;border:1px solid #fde68a}
+.dpi-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px}
+.dpi-title{font-weight:600;color:#1e293b}
+.dpi-badge{font-size:12px;font-weight:700;padding:1px 7px;border-radius:999px;font-variant-numeric:tabular-nums}
+.dpi-badge.ok{background:#dcfce7;color:#15803d}
+.dpi-badge.bad{background:#fef3c7;color:#b45309}
+.dpi-desc{margin:6px 0 0;font-size:12px;line-height:1.45;color:#475569}
+.dpi-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+.dpi-fix-btn{background:#fff;border-color:#f59e0b;color:#92400e;font-weight:600}
+.dpi-fix-btn:hover{background:#fef3c7}
+.pf-lead{margin:0 0 8px}
+.pf-item .pf-content{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.pf-item-actions{display:flex;flex-wrap:wrap;gap:6px}
+.pf-item.is-fixed{opacity:0.75;background:#f8fafc}
+.pf-item .lv.fixed{background:#dcfce7;color:#15803d}
+
+.preset-default-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;margin:6px 0 10px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12.5px;color:#475569}
+.preset-default-banner.is-on{background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a}
+.preset-builder-box{padding:10px;margin-bottom:10px;border-radius:9px;background:#f8fafc;border:1px solid #e2e8f0}
+.preset-quick-form{margin-top:8px}
+.preset-quick-form > summary{font-size:12.5px;font-weight:600;color:#2f6feb;cursor:pointer;padding:2px 0}
+.preset-form-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
+.preset-field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#334155}
+.preset-field-wide{grid-column:1 / -1}
+.library-card.is-default-preset{border-color:#93c5fd;background:#f5f9ff}
+.default-preset.on{background:#eff6ff;border-color:#2f6feb;color:#1d4ed8;font-weight:600}
+.start-preset-entry{margin:8px 0 12px;padding:7px 10px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;font-size:12.5px;color:#475569}
+.start-preset-badge b{color:#1e3a8a}
+
+.dlg.extra-dialog .dlg-body{max-width:680px;width:min(680px,calc(100vw - 28px))}
+.custom-marker-grid{display:grid;grid-template-columns:minmax(0,1fr) 116px;gap:12px;align-items:start;margin:6px 0}
+.custom-marker-side{display:flex;flex-direction:column;align-items:center;gap:5px;padding:8px 6px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0}
+.custom-diagram-title{font-size:12px;font-weight:600;color:#475569;text-align:center}
+.custom-mini-diagram{width:96px;min-height:184px;display:flex;align-items:center;justify-content:center}
+.custom-mini-diagram svg{width:92px;height:180px;display:block}
+.preset-band-palette{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.preset-band-pill{border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:6px;padding:3px 7px;font-size:12px;line-height:1.25;cursor:pointer;font-variant-numeric:tabular-nums}
+.preset-band-pill:hover{border-color:#94a3b8;background:#f1f5f9}
+.preset-band-pill.on{border-color:#2f6feb;background:#eaf1fe;color:#1d4ed8;font-weight:600}
+.custom-band-chip{display:inline-flex;align-items:center;gap:3px;padding:2px 6px;border-radius:6px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
+.custom-band-chip.is-ref{background:#fffbeb;border-color:#f59e0b;color:#92400e}
+.chip-ref-btn,.chip-del-btn{border:none;background:transparent;cursor:pointer;padding:0 2px;font-size:12px;line-height:1;color:#94a3b8}
+.chip-ref-btn.on,.chip-ref-btn:hover{color:#d97706}
+.chip-del-btn:hover{color:#dc2626}

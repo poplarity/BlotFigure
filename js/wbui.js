@@ -57,12 +57,16 @@
   }
 
   /* ---------- modes ---------- */
+  let lastFig = null, edit = null;
   App.setMode = function (m) {
+    if (m && edit) closeEd(false);
+    if (m && m !== 'marks') closePop();
     if (App.mode === 'marks' && m !== 'marks') closePop();
     if (App.mode === 'align' && m !== 'align') G.View.alignEnd();
     if (App.mode === 'pieces' && m !== 'pieces') G.View.piecesEnd(false);
     App.mode = m;
-    if(m)App.selectedBoxes.clear();
+    if(m){App.selectedBoxes.clear();G.NoteUI?.suspend?.();}
+    $('preview')?.classList.toggle('arming-arrow', m === 'arrow');
     // the figure's banner for figure modes, the membrane view's banner for clicks on the membrane
     const onView = m === 'addrow' || m === 'marks' || m === 'align' || m === 'pieces';
     $('modeBanner').classList.toggle('hidden', !m || onView);
@@ -339,29 +343,91 @@
   const pref = (k, v) => { if (v === undefined) return G.PrefStorage.getItem('blotfig.' + k); G.PrefStorage.setItem('blotfig.' + k, v); return null; };
   $('preflightOn').checked = pref('preflight') !== '0';
   $('preflightOn').addEventListener('change', e => pref('preflight', e.target.checked ? '1' : '0'));
-  // true = go ahead, false = the user went back to fix something
-  function preflight() {
+  async function runExportPPTX() {
+    App.busy(true, L('生成可编辑 PPT…', 'Building editable PPT…'));
+    try {
+      await new Promise(r => setTimeout(r, 20));
+      await G.PPTX.exportFile(baseName() + '.pptx');
+      G.dispatchEvent(new Event('blotfigure-figure-exported'));
+      toast(L('已导出：文字可编辑，图片格式 → 裁剪可恢复全图', 'Exported: edit text or use Picture Format → Crop to restore the full picture'), 5000);
+    } catch (e) {
+      toast(L('PPT 导出失败：', 'PPT export failed: ') + e.message, 6000);
+    } finally {
+      App.busy(false);
+    }
+  }
+  let pfSession = null;
+  function renderPreflightSession() {
+    if (!pfSession || !S()) return;
+    const items = App.preflight(pfSession.targetKind);
+    const lab = { block: L('需处理', 'Fix'), warn: L('注意', 'Warning'), info: L('提示', 'Note') };
+    const seriousLeft = items.filter(i => i.level === 'block' || i.level === 'warn').length;
+    if ($('pfLead')) {
+      $('pfLead').textContent = seriousLeft
+        ? L(`发现 ${seriousLeft} 项可能影响清晰度或投稿规范的提醒，可一键处理后继续：`, `Found ${seriousLeft} item${seriousLeft > 1 ? 's' : ''} affecting sharpness or journal compliance:`)
+        : L('主要提醒已处理完毕，可直接继续导出。', 'Flagged issues resolved — ready to export.');
+    }
+    const fixedHtml = pfSession.fixed.map(fn => `<div class="pf-item is-fixed"><span class="lv fixed">${L('已修正', 'Fixed')}</span><div class="pf-content"><span class="tx">${esc(fn())}</span></div></div>`).join('');
+    const itemsHtml = items.map((it, k) => {
+      const actions = [];
+      if (it.fix) actions.push(`<button type="button" class="btn sm pf-fix-btn" data-fix="${k}">${esc(it.fix.label)}</button>`);
+      if (it.altPptx && pfSession.targetKind !== 'pptx') actions.push(`<button type="button" class="btn sm primary pf-pptx-btn" data-pf-pptx="${k}">${L('改导可编辑 PPT', 'Export editable PPT')}</button>`);
+      return `<div class="pf-item is-${it.level}"><span class="lv ${it.level}">${lab[it.level]}</span><div class="pf-content"><span class="tx">${esc(it.text)}</span>${actions.length ? `<div class="pf-item-actions">${actions.join('')}</div>` : ''}</div></div>`;
+    }).join('');
+    const box = $('pfList');
+    box.innerHTML = fixedHtml + itemsHtml;
+    const goZh = seriousLeft ? '仍然导出' : '继续导出', goEn = seriousLeft ? 'Export anyway' : 'Export now';
+    $('pfGo').setAttribute('data-zh', goZh);
+    $('pfGo').setAttribute('data-en', goEn);
+    $('pfGo').textContent = L(goZh, goEn);
+    box.querySelectorAll('[data-fix]').forEach(b => b.onclick = () => {
+      const it = items[+b.dataset.fix], fx = it && it.fix;
+      if (!fx) return;
+      if (fx.leave) { pfSession.close(false); fx.run(); return; }
+      const fallback = it.text;
+      const doneFn = typeof fx.doneLabel === 'function' ? fx.doneLabel : () => fallback;
+      fx.run();
+      pfSession.fixed.push(doneFn);
+      App.commit();
+      renderPreflightSession();
+    });
+    box.querySelectorAll('[data-pf-pptx]').forEach(b => b.onclick = () => {
+      if (!pfSession) return;
+      if (pfSession.targetKind === 'pptx') pfSession.close(true);
+      else { pfSession.close(false); runExportPPTX(); }
+    });
+  }
+  // true = go ahead, false = the user went back to fix something (or switched to PPT)
+  function preflight(targetKind = 'png') {
+    const kind = ['png', 'tiff', 'svg', 'pptx'].includes(targetKind) ? targetKind : 'png';
     return new Promise(resolve => {
       if (pref('preflight') === '0') return resolve(true);
-      const items = App.preflight(), serious = items.filter(i => i.level === 'block' || i.level === 'warn');
+      const items = App.preflight(kind), serious = items.filter(i => i.level === 'block' || i.level === 'warn');
       if (!serious.length) return resolve(true);
-      const lab = { block: L('需处理', 'Fix'), warn: L('注意', 'Warning'), info: L('提示', 'Note') };
-      $('pfList').innerHTML = items.map((it, k) => `<div class="pf-item"><span class="lv ${it.level}">${lab[it.level]}</span><span class="tx">${esc(it.text)}</span>${it.fix ? `<button class="btn sm" data-fix="${k}">${esc(it.fix.label)}</button>` : ''}</div>`).join('');
-      const close = ok => { $('preflightDlg').classList.add('hidden'); if ($('pfOff').checked) { pref('preflight', '0'); $('preflightOn').checked = false; } resolve(ok); };
-      $('pfList').querySelectorAll('[data-fix]').forEach(b => b.onclick = () => {
-        const fx = items[+b.dataset.fix].fix;
-        if (fx.leave) { close(false); fx.run(); return; }
-        fx.run(); App.commit(); b.disabled = true; b.textContent = L('已修正', 'Fixed');
-      });
+      if (pfSession) pfSession.close(false);
+      const close = ok => {
+        if (!pfSession) return;
+        pfSession = null;
+        $('preflightDlg').classList.add('hidden');
+        if ($('pfOff').checked) { pref('preflight', '0'); $('preflightOn').checked = false; }
+        resolve(ok);
+      };
+      pfSession = { targetKind: kind, fixed: [], close };
       $('pfOff').checked = false;
+      renderPreflightSession();
       $('preflightDlg').classList.remove('hidden');
       $('pfBack').onclick = () => close(false);
       $('pfGo').onclick = () => close(true);
+      if ($('pfClose')) $('pfClose').onclick = () => close(false);
+      const firstAction = $('pfList').querySelector('[data-pf-pptx],[data-fix]') || $('pfBack');
+      firstAction?.focus({ preventScroll: true });
     });
   }
+  $('preflightDlg').addEventListener('click', e => { if (e.target === $('preflightDlg') && pfSession) pfSession.close(false); });
+  $('preflightDlg').addEventListener('keydown', e => { if (e.key === 'Escape' && !e.isComposing && pfSession) { e.preventDefault(); e.stopPropagation(); pfSession.close(false); } });
   const exportTexts = () => ({ Software: 'BlotFigure ' + App.VERSION, Description: App.summaryText() });
   async function exportRaster(kind) {
-    if (needFigure() || !(await preflight())) return;
+    if (needFigure() || !(await preflight(kind))) return;
     App.busy(true, L('导出中…', 'Exporting…'));
     try {
       const f = G.BRender.build(false), dpi = S().style.dpi, eff = Math.round(App.effectiveDpi());
@@ -369,18 +435,21 @@
       else await G.Export.exportPNG(f.svg, f.w, f.h, dpi, `${baseName()}_${dpi}dpi.png`, exportTexts());
       G.dispatchEvent(new Event('blotfigure-figure-exported'));
       const fmt = kind === 'tiff' ? 'TIFF' : 'PNG';
-      toast(L(`已导出 ${dpi} dpi ${fmt}`, `Exported ${dpi} dpi ${fmt}`) + (eff < dpi ? L(`（条带本身 ${eff} dpi）`, ` (the bands themselves are ${eff} dpi)`) : ''));
+      const msg = eff < 300
+        ? L(`已导出 ${fmt}：文字线条 ${dpi} dpi，原图条带当前宽度下为 ${eff} dpi（若显糊可缩窄每道宽度或改导可编辑 PPT）`, `Exported ${fmt}: text & lines at ${dpi} dpi, source bands at ${eff} dpi (shrink lane width or export PPT if soft)`)
+        : eff < dpi
+          ? L(`已导出 ${dpi} dpi ${fmt}（文字线条 ${dpi} dpi；原图条带 ${eff} dpi，满足 ≥ 300 dpi 期刊要求）`, `Exported ${dpi} dpi ${fmt} (text & lines ${dpi} dpi; bands ${eff} dpi, meets ≥ 300 dpi standard)`)
+          : L(`已导出 ${dpi} dpi ${fmt}`, `Exported ${dpi} dpi ${fmt}`);
+      toast(msg, eff < dpi ? 3800 : 2600);
     } catch (e) { alert(e.message); } finally { App.busy(false); }
   }
   $('btnPNG').onclick = () => inQuant() && qState.preview === 'chart' ? qExportPlot('png') : exportRaster('png');
   $('btnTIFF').onclick = () => exportRaster('tiff');
-  $('btnPPTX').onclick=async()=>{
-    if(needFigure() || !(await preflight()))return;
-    App.busy(true,L('生成可编辑 PPT…','Building editable PPT…'));
-    try { await new Promise(r=>setTimeout(r,20));await G.PPTX.exportFile(baseName()+'.pptx');G.dispatchEvent(new Event('blotfigure-figure-exported'));toast(L('已导出：文字可编辑，图片格式 → 裁剪可恢复全图','Exported: edit text or use Picture Format → Crop to restore the full picture'),5000); }
-    catch(e){toast(L('PPT 导出失败：','PPT export failed: ')+e.message,6000);}finally{App.busy(false);}
+  $('btnPPTX').onclick = async () => {
+    if (needFigure() || !(await preflight('pptx'))) return;
+    await runExportPPTX();
   };
-  $('btnSVG').onclick = async () => { if (inQuant() && qState.preview === 'chart') return qExportPlot('svg'); if (needFigure() || !(await preflight())) return;try{G.Export.exportSVG(G.BRender.build(false).svg, baseName() + '.svg');G.dispatchEvent(new Event('blotfigure-figure-exported')); toast(L('已导出 SVG', 'Exported SVG'));}catch(e){toast(L('SVG 导出失败：','SVG export failed: ')+e.message,5000);} };
+  $('btnSVG').onclick = async () => { if (inQuant() && qState.preview === 'chart') return qExportPlot('svg'); if (needFigure() || !(await preflight('svg'))) return;try{G.Export.exportSVG(G.BRender.build(false).svg, baseName() + '.svg');G.dispatchEvent(new Event('blotfigure-figure-exported')); toast(L('已导出 SVG', 'Exported SVG'));}catch(e){toast(L('SVG 导出失败：','SVG export failed: ')+e.message,5000);} };
   $('btnLog').onclick = () => {
     if (needFigure()) return;
     G.Export.download(new Blob([JSON.stringify(App.processingLog(), null, 2)], { type: 'application/json' }), baseName() + '_processing_log.json');
@@ -1538,32 +1607,93 @@
 
   /* ---------- popover ---------- */
   const pop = $('popover');
-  let popOpen = false, popCancel = null, popAccept = null;
+  let popOpen = false, popCancel = null, popAccept = null, popPos = null, popDrag = null;
+  function endPopDrag() {
+    if (!popDrag) return;
+    const d = popDrag; popDrag = null;
+    pop.classList.remove('is-dragging');
+    try { if (pop.hasPointerCapture && pop.hasPointerCapture(d.id)) pop.releasePointerCapture(d.id); } catch (_) {}
+  }
+  function decoratePopHead() {
+    const h = pop.querySelector(':scope > h4');
+    if (!h || h.classList.contains('pop-grip-head')) return;
+    h.classList.add('pop-grip-head');
+    h.setAttribute('tabindex', '0');
+    h.title = L('按住标题拖动可移开浮窗；方向键微调位置', 'Drag header to move panel; arrow keys nudge');
+    if (!h.querySelector('.pop-head-close')) {
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'pop-head-close';
+      x.setAttribute('aria-label', L('关闭', 'Close'));
+      x.textContent = '×';
+      x.onclick = e => { e.stopPropagation(); closePop(); };
+      h.appendChild(x);
+    }
+  }
+  function movePop(x, y, remember = false) {
+    const pw = pop.offsetWidth || 264, ph = pop.offsetHeight || 180;
+    const nx = clamp(x, 6, Math.max(6, innerWidth - pw - 6));
+    const ny = clamp(y, 8, Math.max(8, innerHeight - ph - 8));
+    pop.style.left = nx + 'px';
+    pop.style.top = ny + 'px';
+    if (remember) popPos = { x: nx, y: ny };
+  }
   // closing without a choice runs the pending cancel action (e.g. drops a new mark); accept: the pending choice
   // stands (marking band after band, the next click accepts the size suggested for the last)
   function closePop(accept) {
+    endPopDrag();
     if (!popOpen) return;
     popOpen = false; pop.classList.add('hidden'); pop.classList.remove('pop-wide');
     const c = accept ? popAccept : popCancel; popCancel = null; popAccept = null;
     if (c) c();
   }
-  function placePop(anchor) { placePopNear(anchor.getBoundingClientRect()); }
+  function placePop(anchor, useSaved = false) { placePopNear(anchor.getBoundingClientRect(), useSaved); }
   // beside a rect: on its right, or on its left when the right has no room (never over the thing it is about)
-  function placePopNear(r) {
+  function placePopNear(r, useSaved = true) {
+    decoratePopHead();
     pop.classList.remove('hidden'); popOpen = true;
-    const pw = pop.offsetWidth || 260, ph = pop.offsetHeight;
-    pop.style.left = clamp(r.right + 10 + pw > innerWidth - 6 ? r.left - pw - 10 : r.right + 10, 6, Math.max(6, innerWidth - pw - 6)) + 'px';
-    pop.style.top = clamp(r.top - 10, 8, Math.max(8, innerHeight - ph - 8)) + 'px';
+    if (useSaved && popPos) { movePop(popPos.x, popPos.y, true); return; }
+    const pw = pop.offsetWidth || 260;
+    const defX = r.right + 10 + pw > innerWidth - 6 ? r.left - pw - 10 : r.right + 10;
+    movePop(defX, r.top - 10, false);
   }
-  function placePopAt(x, y) {
+  function placePopAt(x, y, useSaved = false) {
+    decoratePopHead();
     pop.classList.remove('hidden'); popOpen = true;
-    const pw = pop.offsetWidth || 260, ph = pop.offsetHeight;
-    pop.style.left = clamp(x, 6, Math.max(6, innerWidth - pw - 6)) + 'px';
-    pop.style.top = clamp(y, 8, Math.max(8, innerHeight - ph - 8)) + 'px';
+    if (useSaved && popPos) { movePop(popPos.x, popPos.y, true); return; }
+    movePop(x, y, false);
   }
+  pop.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || popDrag || e.target.closest('button.pop-head-close')) return;
+    const h = e.target.closest('.pop-grip-head');
+    if (!h || !pop.contains(h)) return;
+    e.preventDefault(); e.stopPropagation();
+    h.focus({ preventScroll: true });
+    const r = pop.getBoundingClientRect();
+    popDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, left: r.left, top: r.top };
+    pop.classList.add('is-dragging');
+    try { pop.setPointerCapture && pop.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  pop.addEventListener('lostpointercapture', endPopDrag);
+  pop.addEventListener('keydown', e => {
+    if (e.isComposing || !e.target.classList?.contains('pop-grip-head')) return;
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    const r = pop.getBoundingClientRect(), step = e.shiftKey ? 20 : 5;
+    movePop(r.left + d[0] * step, r.top + d[1] * step, true);
+  });
+  window.addEventListener('pointermove', e => {
+    if (!popDrag || popDrag.id !== e.pointerId) return;
+    if (e.cancelable) e.preventDefault();
+    movePop(popDrag.left + e.clientX - popDrag.x, popDrag.top + e.clientY - popDrag.y, true);
+  }, { passive: false });
+  ['pointerup', 'pointercancel'].forEach(t => window.addEventListener(t, e => { if (popDrag?.id === e.pointerId) endPopDrag(); }));
+  window.addEventListener('blur', endPopDrag);
   // the popover dropped without its pending actions (the state it belongs to is being replaced)
-  window.addEventListener('resize',()=>{if(popOpen)placePopAt(pop.offsetLeft,pop.offsetTop);});
-  function dropPop() { popOpen = false; popCancel = popAccept = null; pop.classList.add('hidden'); pop.classList.remove('pop-wide'); }
+  window.addEventListener('resize', () => { endPopDrag(); if (popOpen) movePop(pop.offsetLeft, pop.offsetTop, !!popPos); });
+  function dropPop() { endPopDrag(); popOpen = false; popCancel = popAccept = null; pop.classList.add('hidden'); pop.classList.remove('pop-wide'); }
+  App.on(what => { if (what === 'loaded' || what === 'empty') { popPos = null; endPopDrag(); } });
   document.addEventListener('mousedown', e => { if (popOpen && !pop.contains(e.target) && !e.target.classList.contains('more') && e.target !== $('editor')) closePop(); });
   function openUnifyHeightPopover(anchor, preferredScope) {
     if (!S() || !S().rows.some(r => !r.hidden)) {
@@ -1701,7 +1831,8 @@
   function ladderMatches(lad, query) {
     const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
     const hay = `${lad.name} ${lad.zh || ''} ${lad.vendor || ''} ${lad.id} ${lad.sizes.join(' ')}`.toLowerCase();
-    return words.every(w => hay.includes(w));
+    const compact = hay.replace(/[-–—]/g, '');
+    return words.every(w => hay.includes(w) || compact.includes(w.replace(/[-–—]/g, '')));
   }
   function renderLadderChooser(keepScroll = false) {
     if (!modelTarget || modelTarget.state !== App.S) { closeLadderChooser(false); return; }
@@ -2320,7 +2451,7 @@
     pop.innerHTML = `<h4>${esc(c.name || L('条件值', 'Condition value'))}</h4><input id="conditionValue" type="text" value="${esc(c.values[j - 1] || '')}" placeholder="+, −, 24 h…"><div class="actions"><button class="btn sm primary" id="conditionDone">${L('完成', 'Done')}</button></div>`;
     placePopNear(at); const input = pop.querySelector('input');
     input.oninput = live(() => { c.values[j - 1] = input.value; }); input.onchange = done();
-    input.onkeydown = e => { if (e.key === 'Enter' && !composing(e)) closePop(); }; pop.querySelector('button').onclick = closePop; input.focus(); input.select();
+    input.onkeydown = e => { if (e.key === 'Enter' && !composing(e)) closePop(); }; pop.querySelector('#conditionDone').onclick = closePop; input.focus(); input.select();
   }
 
   /* ---------- 4 annotations ---------- */
@@ -2447,6 +2578,7 @@
   $('labelAngle').addEventListener('change', done(e => { S().style.labelAngle = e.target.value; }));
   $('groupFit').addEventListener('change', done(e => { S().style.groupFit = e.target.value; }));
   ['invert', 'showMW', 'border', 'laneNumbers', 'groupTicks', 'laneNamesAboveConditions'].forEach(id => $(id).addEventListener('change', done(e => { S().style[id] = e.target.checked; })));
+  if ($('laneNumberMode')) $('laneNumberMode').addEventListener('change', done(e => { S().style.laneNumberMode = e.target.value; }));
   $('mwUnit').addEventListener('change', done(e => { S().style.mwUnit = e.target.value; S().style.unitHeader = e.target.value === 'kDa'; }));
   $('panelLetter').addEventListener('change', done(e => { S().style.panelLetter = e.target.value.trim(); }));
   ['mwSide', 'nameSide'].forEach(id => $(id).addEventListener('change', done(e => { S().style[id] = e.target.value; })));
@@ -2469,13 +2601,26 @@
   $('btnResetLayout').onclick = done(() => { App.resetLayout(); toast(L('版式已重置为默认（Ctrl+Z 可撤销）', 'Layout reset to the defaults (Ctrl+Z to undo)')); });
   // the bands' own resolution at this lane width, and the widest lane that keeps 300 dpi
   function updateDpiLine() {
-    const eff = Math.round(App.effectiveDpi()), safe = App.maxSafeMmPerLane(300), mm = S().style.mmPerLane;
-    if (!isFinite(eff)) { $('dpiLine').innerHTML = ''; return; }
-    const head = L('条带有效分辨率', 'Effective resolution of the bands');
-    $('dpiLine').innerHTML = eff >= 300 ? `${head} <span class="ok">${eff} dpi</span>`
-      : `${head} <span class="bad">${eff} dpi</span>` + L(`（&lt; 300）：每道不超过 <b>${safe} mm</b> 才能保证 300 dpi`, ` (&lt; 300): lanes up to <b>${safe} mm</b> wide keep 300 dpi`)
-        + (safe >= 2 && mm > safe ? ` <button class="btn sm" id="btnSafeW">${L(`改为 ${safe} mm`, `Set ${safe} mm`)}</button>` : '');
+    const eff = Math.round(App.effectiveDpi()), safe = App.maxSafeMmPerLane(300), mm = S().style.mmPerLane, dpi = S().style.dpi;
+    const host = $('dpiLine');
+    if (!isFinite(eff)) { host.className = 'dpiline'; host.innerHTML = ''; return; }
+    if (eff >= 300) {
+      host.className = 'dpiline is-ok';
+      host.innerHTML = `<div class="dpi-head"><span class="dpi-title">${L('原图条带有效清晰度', 'Effective band resolution')}</span><span class="dpi-badge ok">${eff} dpi · ≥ 300</span></div>`;
+      return;
+    }
+    host.className = 'dpiline is-low';
+    const desc = safe < 2
+      ? L(`原图横向像素较少（最窄每道 2 mm 下仍不足 300 dpi），右上角 ${dpi} dpi 只加密文字线条；建议直接导 <b>可编辑 PPT</b> 或 <b>SVG</b>（文字矢量、原图不糊）。`,
+        `Few horizontal source pixels (below 300 dpi even at 2 mm/lane); top-right ${dpi} dpi only sharpens text/lines. Export <b>editable PPT</b> or <b>SVG</b> for crisp vector text.`)
+      : L(`右上角 ${dpi} dpi 仅加密文字线条；当前每道 ${mm} mm 下原图条带仅 <b>${eff} dpi</b>，导 PNG/TIFF 会显糊。投稿建议缩窄至每道 <b>${safe} mm</b>，或直接导 <b>可编辑 PPT</b> / <b>SVG</b>。`,
+        `Top-right ${dpi} dpi sharpens text/lines only; at ${mm} mm/lane the source bands are <b>${eff} dpi</b> and will look soft in PNG/TIFF. Shrink to <b>${safe} mm</b>/lane for print, or export <b>editable PPT</b> / <b>SVG</b>.`);
+    const actions = [];
+    if (safe >= 2 && mm > safe) actions.push(`<button type="button" class="btn sm dpi-fix-btn" id="btnSafeW">${L(`改为 ${safe} mm`, `Set ${safe} mm`)}</button>`);
+    actions.push(`<button type="button" class="btn sm ghost dpi-pptx-btn" id="btnSafePptx">${L('直接导可编辑 PPT', 'Export editable PPT')}</button>`);
+    host.innerHTML = `<div class="dpi-head"><span class="dpi-title">${L('原图条带有效清晰度', 'Effective band resolution')}</span><span class="dpi-badge bad">${eff} dpi · &lt; 300</span></div><p class="dpi-desc">${desc}</p><div class="dpi-actions">${actions.join('')}</div>`;
     const b = $('btnSafeW'); if (b) b.onclick = done(() => { S().style.mmPerLane = safe; });
+    const bp = $('btnSafePptx'); if (bp) bp.onclick = () => { if (!needFigure()) runExportPPTX(); };
   }
 
   /* ---------- middle header: image tabs + levels ---------- */
@@ -2555,7 +2700,6 @@
   /* ---------- preview + direct editing ---------- */
   const prev = $('preview'), fed = $('floatEd');
   $('previewBox').tabIndex = 0;
-  let lastFig = null, edit = null;
   function updatePreview() {
     let f;
     try { f = G.BRender.build(true); } catch (e) { console.error(e); return; }
@@ -2587,6 +2731,7 @@
    * (Shift+Enter); under it a bar with the font size of what is edited (lane names and protein names share one
    * each, a group or a condition row has its own) and, for a group, a line break (as GelFigure) */
   const fta = $('floatTa'), bar = $('fedBar');
+  const isMultilineKind = k => k === 'group' || k === 'lane';
   const edBox = () => (edit && edit.kind === 'group' ? fta : fed);
   const sizeHost = () => (edit.kind === 'lane' ? (textTarget(edit).nameStyle?{o:textTarget(edit).nameStyle,k:'pt'}:{ o: S().style, k: 'lanePt' }) : edit.kind === 'rowname' ? { o: S().style, k: 'namePt' }
     : { o: textTarget(edit), k: 'pt' });
@@ -2605,7 +2750,7 @@
       : edit.kind === 'group' ? L('字号', 'Font size') : L('本行字号', 'Row font size');
     $('fedSize').textContent = curSize() + ' pt';
     $('fedReset').classList.toggle('hidden', !own);
-    $('fedBr').classList.toggle('hidden', edit.kind !== 'group');
+    $('fedBr').classList.toggle('hidden', !isMultilineKind(edit.kind));
     if ($('fedCondLayout')) {
       const isCond = edit.kind === 'condname';
       $('fedCondLayout').classList.toggle('hidden', !isCond);
@@ -2621,7 +2766,7 @@
     }
     $('fedDelete').classList.toggle('hidden', !['group','condname'].includes(edit.kind));
     $('fedHint').textContent = edit.kind === 'group' ? L('Shift+Enter 换行', 'Shift+Enter: new line')
-      : edit.kind === 'lane' ? L('可粘贴多列名称自动顺延填入', 'Paste multiple names to fill consecutive lanes') : '';
+      : edit.kind === 'lane' ? L('Shift+Enter 换行 · 粘贴多格自动顺延', 'Shift+Enter: new line · paste list to fill lanes') : '';
   }
   function placeBar() {
     const r = edBox().getBoundingClientRect();
@@ -2631,7 +2776,11 @@
     bar.style.top = clamp(below ? r.bottom+4 : r.top-bar.offsetHeight-4,4,Math.max(4,innerHeight-bar.offsetHeight-4)) + 'px';
   }
   // the multi-line editor grows with typed line breaks
-  const autoRows = () => { fta.rows = Math.min(4, Math.max(1, fta.value.split('\n').length)); if (edit) placeBar(); };
+  const autoRows = () => {
+    const box = edBox();
+    if (box && box.tagName === 'TEXTAREA') box.rows = isMultilineKind(edit?.kind) ? Math.min(4, Math.max(1, box.value.split('\n').length)) : 1;
+    if (edit) placeBar();
+  };
   function openEd(kind, id) {
     if (edit) closeEd(false);          // (a previous editor whose blur has not been handled yet)
     closePop();
@@ -2650,12 +2799,12 @@
     box.style.left = clamp(kind === 'rowname' ? r.left - 6 : r.left + r.width / 2 - w / 2, 4, innerWidth - w - 4) + 'px';
     box.style.top = clamp(r.top + r.height / 2 - 15, 56, innerHeight - 40) + 'px';
     box.classList.remove('hidden');
-    if (box === fta) { fta.rows = 1; autoRows(); }
+    if (box.tagName === 'TEXTAREA') { box.rows = 1; autoRows(); }
     syncBar(); G.ProteinNames?.onEditorOpened?.(edit); placeBar();
     box.focus(); box.select();
   }
-  // only a group label keeps line breaks; spaces around them tidied
-  const cleanText = (kind, v) => (kind === 'group' ? v.split('\n').map(s => s.trim()).join('\n').replace(/\n{2,}/g, '\n').trim() : v.replace(/\s*\n\s*/g, ' ').trim());
+  // group labels and lane names keep explicit line breaks; spaces around them tidied
+  const cleanText = (kind, v) => (isMultilineKind(kind) ? v.split('\n').map(s => s.trim()).join('\n').replace(/\n{2,}/g, '\n').trim() : v.replace(/\s*\n\s*/g, ' ').trim());
   function closeEd(revert) {
     if (!edit) return;
     const e = edit, box = edBox(); edit = null;
@@ -2669,13 +2818,13 @@
   [fed, fta].forEach(box => {
     box.addEventListener('input', () => {
       if (!edit || edBox() !== box) return;
-      if (edit.kind !== 'group' && box.value.includes('\n')) box.value = box.value.replace(/\n/g, ' ');     // (pasted text)
-      setV(edit, box.value); G.ProteinNames?.onEditorInput?.(edit); App.saveDraftSoon(); if (box === fta) autoRows(); App.refresh();
+      if (!isMultilineKind(edit.kind) && box.value.includes('\n')) box.value = box.value.replace(/\n/g, ' ');     // (pasted text)
+      setV(edit, box.value); G.ProteinNames?.onEditorInput?.(edit); App.saveDraftSoon(); if (box.tagName === 'TEXTAREA') autoRows(); App.refresh();
     });
     box.addEventListener('keydown', e => {
       if (!edit || composing(e)) return;          // (the IME is choosing characters: Enter belongs to it)
       if (e.key === 'Escape') { e.preventDefault(); closeEd(true); return; }
-      if (e.key === 'Enter' && edit.kind === 'group' && (e.shiftKey || e.altKey)) return;      // a line break (the textarea inserts it)
+      if (e.key === 'Enter' && isMultilineKind(edit.kind) && (e.shiftKey || e.altKey)) return;      // a line break (the textarea inserts it)
       if (e.key !== 'Enter' && e.key !== 'Tab') return;
       e.preventDefault();
       const { kind, id } = edit; closeEd(false);
@@ -2694,7 +2843,7 @@
     // leaving the field finishes the edit — unless it went to the size / line-break bar
     box.addEventListener('blur', () => setTimeout(() => { if (edit && !barPress && document.activeElement !== edBox() && !bar.contains(document.activeElement)) closeEd(false); }, 120));
   });
-  fed.addEventListener('paste', e => {
+  const handleSmartLanePaste = e => {
     if (!edit || edit.kind !== 'lane') return;
     const raw = (e.clipboardData || G.clipboardData)?.getData('text/plain') || '';
     const clean = raw.replace(/\r/g, '').replace(/\n+$/, '').trim();
@@ -2731,7 +2880,8 @@
     toast(extended
       ? L(`已顺延填入 ${parts.length} 个泳道名（范围向右扩展 ${extended} 条）`, `Filled in ${pl(parts.length, 'lane name')} (extended range by ${pl(extended, 'lane')})`)
       : L(`已顺延填入 ${parts.length} 个泳道名`, `Filled in ${pl(parts.length, 'lane name')}`));
-  });
+  };
+  [fed, fta].forEach(box => box.addEventListener('paste', handleSmartLanePaste));
   if ($('fedCondSide')) $('fedCondSide').onchange = e => {
     if (!edit || edit.kind !== 'condname') return;
     const cond = textTarget(edit); if (!cond) return;
@@ -2753,7 +2903,7 @@
     if (k === 'delete' && ['group','condname'].includes(edit.kind)) { const old=edit; closeEd(false); (old.kind==='group'?App.columnData(old.column).groups:App.columnData(old.column).conditions).splice(old.id,1);App.commit();return; }
     if (k === '+' || k === '-') setSize(curSize() + (k === '+' ? 0.5 : -0.5));
     else if (k === 'reset') setSize(null);
-    else if (k === 'br' && edit.kind === 'group') { fta.setRangeText('\n', fta.selectionStart, fta.selectionEnd, 'end'); fta.dispatchEvent(new Event('input')); }
+    else if (k === 'br' && isMultilineKind(edit.kind)) { const box = edBox(); box.setRangeText('\n', box.selectionStart, box.selectionEnd, 'end'); box.dispatchEvent(new Event('input')); }
     edBox().focus();
   });
   function editRowName(id) { requestAnimationFrame(() => requestAnimationFrame(() => openEd('rowname', id))); }
@@ -2764,7 +2914,21 @@
   };
 
   let press = null;
-  const laneAt = (x, y) => { const el = document.elementFromPoint(x, y), g = el && el.closest && el.closest('g[data-edit="lane"]'); return g && g.dataset.column === App.activeColumn ? +g.dataset.j : null; };
+  const laneAt = (x, y, dragging = false) => {
+    const el = document.elementFromPoint(x, y), g = el && el.closest && el.closest('g[data-edit="lane"]');
+    if (g && g.dataset.column === App.activeColumn) return +g.dataset.j;
+    if (!dragging) return null;
+    const lanes = [...prev.querySelectorAll(`g[data-edit="lane"][data-column="${App.activeColumn}"]`)];
+    if (!lanes.length) return null;
+    let best = null, bd = Infinity;
+    for (const ln of lanes) {
+      const hit = ln.querySelector('[data-lane-hit]') || ln.querySelector('rect') || ln;
+      const r = hit.getBoundingClientRect();
+      const cx = r.left + r.width / 2, d = Math.abs(x - cx);
+      if (d < bd) { bd = d; best = +ln.dataset.j; }
+    }
+    return best;
+  };
   const hl = (a, b) => prev.querySelectorAll('g[data-edit="lane"]').forEach(g => { const j = +g.dataset.j; g.classList.toggle('active', g.dataset.column === App.activeColumn && a != null && j >= Math.min(a, b) && j <= Math.max(a, b)); });
   prev.addEventListener('mousedown', e => {
     if (App.mode === 'bracket') return;
@@ -2774,7 +2938,7 @@
   window.addEventListener('mousemove', e => {
     if (!press) return;
     if (Math.abs(e.clientX - press.x) + Math.abs(e.clientY - press.y) > 6) press.moved = true;
-    if (press.moved) { const l = laneAt(e.clientX, e.clientY); if (l != null) press.end = l; hl(press.j, press.end); }
+    if (press.moved) { const l = laneAt(e.clientX, e.clientY, true); if (l != null) press.end = l; hl(press.j, press.end); }
   });
   window.addEventListener('mouseup', () => {
     if (!press) return;
@@ -2872,8 +3036,22 @@
       if (rowEl) { e.preventDefault(); qSelect(rowEl.dataset.row); }
       return;
     }
+    if (App.mode === 'arrow') {
+      let rowId = e.target.closest('image[data-row]')?.dataset.row || null;
+      if (!rowId && document.elementsFromPoint) {
+        const under = document.elementsFromPoint(e.clientX, e.clientY).find(el => el.tagName?.toLowerCase() === 'image' && el.dataset?.row);
+        if (under) rowId = under.dataset.row;
+      }
+      if (!rowId && lastFig) {
+        const pr = prev.getBoundingClientRect(), mx = e.clientX - pr.left, my = e.clientY - pr.top;
+        const hitRow = rowRects(lastFig).find(r => mx >= r.x0 && mx <= r.x1 && my >= r.top && my <= r.bot);
+        if (hitRow) rowId = hitRow.id;
+      }
+      if (rowId) { placeArrow(rowId, e.clientY); return; }
+      toast(L('请点在成图里某一行的条带上', 'Click on the bands of a row in the figure'));
+      return;
+    }
     const img = e.target.closest('image[data-row]');
-    if (img && App.mode === 'arrow') { placeArrow(img.dataset.row, e.clientY); return; }
     if (img) {
       const id=img.dataset.row,show=()=>{if(App.mode)App.setMode(null);focusProtein();selectRow(id,true);$('previewBox').focus({preventScroll:true});};
       // A result remains clickable while reviewing strips/markers. Apply pending outline
@@ -3341,6 +3519,10 @@
     $('minFontRow').classList.toggle('hidden', (y.groupFit || 'wrap') !== 'shrink');
     $('invert').checked = y.invert; $('showMW').checked = y.showMW; $('border').checked = !!y.border; $('panelLetter').value = y.panelLetter || '';
     $('laneNumbers').checked = !!y.laneNumbers; $('groupTicks').checked = !!y.groupTicks;
+    if ($('laneNumberMode')) {
+      $('laneNumberMode').value = ['all', 'sample', 'col'].includes(y.laneNumberMode) ? y.laneNumberMode : 'all';
+      $('laneNumberMode').classList.toggle('hidden', !y.laneNumbers);
+    }
     $('laneNamesAboveConditions').checked = y.laneNamesAboveConditions !== false;
     const mwUnit = ['kDa', 'kDa-inline', 'none'].includes(y.mwUnit) ? y.mwUnit : (y.unitHeader === false ? 'none' : 'kDa');
     $('mwUnit').value = y.unitHeader === false && mwUnit === 'kDa' ? 'none' : mwUnit;
