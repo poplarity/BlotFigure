@@ -806,6 +806,231 @@ export async function phase2Checks(browser, base) {
       assert.deepEqual(emptyToolbar, { hasS: false, sliderHidden: true, numberHidden: true, unitHidden: true });
     });
 
+    await check('Step 2 manually drawn strip (+): smart T-shape Col 2 projection, real canvas +M / drag / × delete / sidebar sync, Next -> Step 3 preservation, project round-trip & undo', async () => {
+      // Build synthetic T-shaped blot matching real user feedback:
+      // White-light photo segments Strip A (top-left, 6 lanes) + Strip B & C (full-width below, 6 + M + 4),
+      // while top-right half-strip (4 lanes in chemi) is unsegmented on white-light so user draws '+' manually!
+      const drawTarget = await page.evaluate(async () => {
+        const W = 900, H = 520;
+        const leftXs = [110, 170, 230, 290, 350, 410];
+        const markerX = 470;
+        const rightXs = [530, 590, 650, 710];
+        const white = new Float32Array(W * H).fill(0.10);
+        const fillRect = (x0, x1, y0, y1, val) => {
+          for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) white[y * W + x] = val;
+        };
+        fillRect(70, 442, 36, 166, 0.86);   // Strip A: top-left short half-strip
+        fillRect(70, 755, 196, 326, 0.86);  // Strip B: middle full-width strip with internal Marker
+        fillRect(70, 755, 354, 484, 0.86);  // Strip C: bottom full-width strip with internal Marker
+        for (const my of [218, 258, 298, 378, 418, 458]) fillRect(markerX - 13, markerX + 13, my - 4, my + 4, 0.22);
+
+        const chemi = new Float32Array(W * H).fill(0.03);
+        const putBand = (cx, cy, amp) => {
+          for (let dy = -15; dy <= 15; dy++) for (let dx = -20; dx <= 20; dx++) {
+            const xx = cx + dx, yy = cy + dy;
+            if (xx >= 0 && xx < W && yy >= 0 && yy < H) {
+              chemi[yy * W + xx] = Math.min(0.95, chemi[yy * W + xx] + amp * Math.exp(-((dx / 14) ** 6) - ((dy / 5.2) ** 2)));
+            }
+          }
+        };
+        leftXs.forEach((cx, i) => putBand(cx, 100, 0.25 + i * 0.05));  // Top-left Antibody X (6 lanes)
+        rightXs.forEach((cx, i) => putBand(cx, 102, 0.52 - i * 0.08)); // Top-right Antibody Y (4 lanes — needs manual '+' strip!)
+        leftXs.forEach(cx => putBand(cx, 260, 0.42));                  // Middle strip left (6 lanes)
+        rightXs.forEach(cx => putBand(cx, 260, 0.44));                 // Middle strip right (4 lanes)
+        leftXs.forEach(cx => putBand(cx, 418, 0.50));                  // Bottom strip left (6 lanes)
+        rightXs.forEach(cx => putBand(cx, 418, 0.52));                 // Bottom strip right (4 lanes)
+
+        PrefStorage.setItem('blotfig.tour', '1');
+        BApp.resetSession();
+        await UI.addFiles([
+          { name: 'manual_strip_white.tif', buffer: WBDemo.encodeTiff16({ width: W, height: H, data: white }) },
+          { name: 'manual_strip_chemi_5s.tif', buffer: WBDemo.encodeTiff16({ width: W, height: H, data: chemi }) }
+        ]);
+        BApp.S.step = 2;
+        await BApp.ensurePrepared();
+        UI.openStep(2);
+        View.setPanMode(false);
+        View.fitFull();
+        const cv = document.getElementById('editor').getBoundingClientRect();
+        const p0 = View.toScr(498, 38), p1 = View.toScr(755, 166);
+        const stripA = BApp.S.blots[0].pieces.find(p => p.cy < 180);
+        return {
+          initCount: View.probePieces().length,
+          stripAId: stripA.id,
+          x0: cv.left + p0.x, y0: cv.top + p0.y,
+          x1: cv.left + p1.x, y1: cv.top + p1.y
+        };
+      });
+      assert.equal(drawTarget.initCount, 3, 'initial white-light segmentation finds A, B, C');
+
+      // 1. Real mouse drag on #editor to draw '+' in top-right corner
+      await page.mouse.move(drawTarget.x0, drawTarget.y0);
+      await page.mouse.down();
+      await page.mouse.move(drawTarget.x1, drawTarget.y1, { steps: 8 });
+      await page.mouse.up();
+
+      const afterDraw = await page.evaluate(() => {
+        const b = BApp.S.blots[0];
+        const pcs = View.probePieces(), newPc = pcs.find(p => p.letter === '+');
+        const segInfo = View.probePieceSegments().find(s => s.id === newPc.id);
+        const divsOnNew = View.probeDivider().filter(d => d.id === newPc.id);
+        const activeSidebarId = BApp.activeStep2Piece(b)?.id;
+        const cv = document.getElementById('editor').getBoundingClientRect();
+        return {
+          count: pcs.length,
+          newId: newPc.id,
+          divsCount: divsOnNew.length,
+          segCols: segInfo.segments.map(s => s.col),
+          activeSidebarId,
+          chipSelected: document.querySelector(`#pieceSplitBar [data-sel-piece="${newPc.id}"]`)?.classList.contains('on'),
+          addBtn: { x: cv.left + segInfo.addPill[0], y: cv.top + segInfo.addPill[1] }
+        };
+      });
+      assert.equal(afterDraw.count, 4);
+      assert.equal(afterDraw.divsCount, 0, 'top-right half-strip + must NOT get a fake internal M divider');
+      assert.deepEqual(afterDraw.segCols, [2], 'top-right half-strip + must auto-route to Column 2');
+      assert.equal(afterDraw.activeSidebarId, afterDraw.newId, 'left sidebar must immediately bind to newly drawn + strip');
+      assert.equal(afterDraw.chipSelected, true, 'left sidebar strip chips must list and highlight +');
+
+      // 2. Click real canvas '+M 分隔' pill on the newly drawn '+' strip -> adds divider!
+      await page.mouse.click(afterDraw.addBtn.x, afterDraw.addBtn.y);
+      const afterAddDiv = await page.evaluate(newId => {
+        const cv = document.getElementById('editor').getBoundingClientRect();
+        const div = View.probeDivider().find(d => d.id === newId);
+        return div && {
+          frac: div.frac,
+          mid: { x: cv.left + div.mid[0], y: cv.top + div.mid[1] },
+          del: { x: cv.left + div.del[0], y: cv.top + div.del[1] }
+        };
+      }, afterDraw.newId);
+      assert(afterAddDiv && Math.abs(afterAddDiv.frac - 0.5) < 0.05, 'clicking +M on newly drawn + strip must add divider');
+
+      // 3. Drag the divider on '+' horizontally -> updates frac live!
+      await page.mouse.move(afterAddDiv.mid.x, afterAddDiv.mid.y);
+      await page.mouse.down();
+      await page.mouse.move(afterAddDiv.mid.x + 28, afterAddDiv.mid.y, { steps: 5 });
+      await page.mouse.up();
+      const afterDragDiv = await page.evaluate(newId => {
+        const cv = document.getElementById('editor').getBoundingClientRect();
+        const div = View.probeDivider().find(d => d.id === newId);
+        return { frac: div.frac, del: { x: cv.left + div.del[0], y: cv.top + div.del[1] } };
+      }, afterDraw.newId);
+      assert(afterDragDiv.frac > afterAddDiv.frac + 0.04, 'dragging M divider on newly drawn + strip must move frac');
+
+      // 4. Click real canvas '×' button on '+' strip's divider -> deletes divider!
+      await page.mouse.click(afterDragDiv.del.x, afterDragDiv.del.y);
+      assert.equal(await page.evaluate(newId => View.probeDivider().filter(d => d.id === newId).length, afterDraw.newId), 0,
+        'clicking × on newly drawn + strip must delete its M divider');
+
+      // 5. Left-sidebar target column selector operates on '+' without touching Strip A!
+      await page.selectOption('#pieceTargetColumn', '2');
+      const sidebarCheck = await page.evaluate(([newId, aId]) => {
+        const b = BApp.S.blots[0];
+        return {
+          newCol: BApp.effectivePieceSplit(b, BApp.step2Piece(b, newId)).segments[0].col,
+          aSplit: BApp.effectivePieceSplit(b, BApp.step2Piece(b, aId))
+        };
+      }, [afterDraw.newId, drawTarget.stripAId]);
+      assert.equal(sidebarCheck.newCol, 2);
+      assert.equal(sidebarCheck.aSplit.dividers.length, 0);
+      assert.equal(sidebarCheck.aSplit.segments[0].col, 1, 'Strip A must remain untouched in Column 1');
+
+      // 6. Click Next (#next2) -> Step 3 generates protein boxes with '+' strip's row at top of Column 2 (4 lanes)!
+      await page.click('#next2');
+      await page.waitForFunction(() => BApp.S.step >= 3 && BApp.S.blots[0].boxesReady && document.getElementById('busy').classList.contains('hidden'));
+      const step3Result = await page.evaluate(newId => {
+        const cols = BApp.layoutColumns();
+        const c1 = BApp.rowsInColumn(cols[0].id);
+        const c2 = cols[1] ? BApp.rowsInColumn(cols[1].id) : [];
+        return {
+          colCount: cols.length,
+          pieceIds: BApp.S.blots[0].pieces.map(p => p.id),
+          c1Lanes: c1.map(r => r.segs[0].laneCount),
+          c2Lanes: c2.map(r => r.segs[0].laneCount),
+          topCol2Piece: c2[0]?.segs[0]?.piece,
+          expectedNewId: newId
+        };
+      }, afterDraw.newId);
+      assert.equal(step3Result.colCount, 2);
+      assert(step3Result.pieceIds.includes(afterDraw.newId), 'newly drawn manual strip ID must persist into blot.pieces');
+      assert.deepEqual(step3Result.c1Lanes, [6, 6, 6], 'Column 1 gets 3 rows of 6 lanes (A + B-left + C-left)');
+      assert.deepEqual(step3Result.c2Lanes, [4, 4, 4], 'Column 2 gets 3 rows of 4 lanes (+ top-right + B-right + C-right)');
+      assert.equal(step3Result.topCol2Piece, afterDraw.newId, 'top-right manual strip row sits at the top of Column 2');
+
+      // 7. Project save/open round-trip + return to Step 2 + full-width manual strip straddling M divider + Undo
+      const roundTripOk = await page.evaluate(async newId => {
+        const blob = await BApp.saveProject();
+        await BApp.openProject(new File([blob], 'manual-strip-split.blotfig'));
+        const b = BApp.S.blots[0], pc = BApp.piece(b, newId);
+        const sp = BApp.effectivePieceSplit(b, pc);
+        return !!pc && sp.dividers.length === 0 && sp.segments[0].col === 2 && BApp.layoutColumns().length === 2;
+      }, afterDraw.newId);
+      assert.equal(roundTripOk, true, '.blotfig save/open must preserve manual strip split & column routing');
+
+      // Return to Step 2, replace bottom full-width strip with a newly drawn full-width '+' strip straddling M, test × & +M & rebuildGroup
+      await page.click('#toolNav [data-tool="2"]');
+      const fullDraw = await page.evaluate(() => {
+        View.setPanMode(false);
+        View.fitFull();
+        const cv = document.getElementById('editor').getBoundingClientRect();
+        const bottomPc = View.probePieces().slice().sort((a, b) => b.c.y - a.c.y)[0];
+        const p0 = View.toScr(70, 354), p1 = View.toScr(755, 484);
+        return {
+          botClick: { x: cv.left + bottomPc.c.x, y: cv.top + bottomPc.c.y },
+          x0: cv.left + p0.x, y0: cv.top + p0.y,
+          x1: cv.left + p1.x, y1: cv.top + p1.y
+        };
+      });
+      await page.mouse.click(fullDraw.botClick.x, fullDraw.botClick.y);
+      await page.keyboard.press('Delete');
+      await page.mouse.move(fullDraw.x0, fullDraw.y0);
+      await page.mouse.down();
+      await page.mouse.move(fullDraw.x1, fullDraw.y1, { steps: 8 });
+      await page.mouse.up();
+
+      const straddleInfo = await page.evaluate(() => {
+        const cv = document.getElementById('editor').getBoundingClientRect();
+        const newPc = View.probePieces().find(p => p.letter === '+');
+        const div = View.probeDivider().find(d => d.id === newPc.id);
+        const seg = View.probePieceSegments().find(s => s.id === newPc.id);
+        return {
+          newId: newPc.id,
+          hasProjectedDiv: !!div,
+          frac: div?.frac,
+          del: div ? { x: cv.left + div.del[0], y: cv.top + div.del[1] } : null,
+          addBtn: { x: cv.left + seg.addPill[0], y: cv.top + seg.addPill[1] }
+        };
+      });
+      assert.equal(straddleInfo.hasProjectedDiv, true, 'full-width manual strip straddling M must auto-project the M divider');
+      assert(straddleInfo.frac > 0.45 && straddleInfo.frac < 0.65);
+
+      // Delete projected divider via canvas ×, then re-add via canvas +M, drag to markerX (~0.574), and click #btnRebuildGroup
+      await page.mouse.click(straddleInfo.del.x, straddleInfo.del.y);
+      assert.equal(await page.evaluate(id => View.probeDivider().filter(d => d.id === id).length, straddleInfo.newId), 0);
+      await page.mouse.click(straddleInfo.addBtn.x, straddleInfo.addBtn.y);
+      await page.evaluate(id => {
+        const b = BApp.S.blots[0], pc = BApp.step2Piece(b, id), sp = BApp.effectivePieceSplit(b, pc);
+        sp.dividers[0].frac = (470 - 70) / (755 - 70);
+        BApp.setPieceSplit(b, pc, sp);
+        View.draw();
+      }, straddleInfo.newId);
+      await page.click('#btnRebuildGroup');
+      await page.waitForFunction(() => BApp.curStep === 3 && document.getElementById('busy').classList.contains('hidden'));
+      const afterRebuild = await page.evaluate(() => {
+        const cols = BApp.layoutColumns();
+        return {
+          c1: BApp.rowsInColumn(cols[0].id).map(r => r.segs[0].laneCount),
+          c2: BApp.rowsInColumn(cols[1].id).map(r => r.segs[0].laneCount)
+        };
+      });
+      assert.deepEqual(afterRebuild.c1, [6, 6, 6]);
+      assert.deepEqual(afterRebuild.c2, [4, 4, 4]);
+
+      // Single Ctrl+Z undoes rebuildBoxes cleanly
+      await page.click('#btnUndo');
+      assert.equal(await page.evaluate(() => BApp.layoutColumns().length), 2);
+    });
+
     assert.equal(pageErrors.length, 0, 'unexpected page errors: ' + pageErrors.join(' | '));
   } finally {
     await ctx.close();

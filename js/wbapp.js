@@ -858,11 +858,36 @@
       : Math.max(d + 1, (b.leftLaneCount || (App.S && App.S.defaultLaneCount)) ? (b.leftLaneCount || App.S.defaultLaneCount) * 2 + 1 : Math.round(pc.w / Math.max(20, orig.pitch || 80)) || (d * 2 - 1)));
     return Math.max(0.08, Math.min(0.92, (d - 0.5) / Math.max(3, estTot)));
   };
+  const hasOwnPieceSplit = p => !!(p && (p.splitCustomized || Array.isArray(p.dividers) || Number.isInteger(p.targetColumn) || p.expectedLanes));
+  function copyPieceSplitFields(src, dst) {
+    if (!src || !dst) return dst;
+    if (src.splitCustomized) dst.splitCustomized = true; else delete dst.splitCustomized;
+    if (src.autoDetectedSplit) dst.autoDetectedSplit = true; else delete dst.autoDetectedSplit;
+    if (Array.isArray(src.dividers)) dst.dividers = JSON.parse(JSON.stringify(src.dividers)); else delete dst.dividers;
+    if (Array.isArray(src.segments)) dst.segments = JSON.parse(JSON.stringify(src.segments)); else delete dst.segments;
+    if (Number.isInteger(src.targetColumn)) dst.targetColumn = src.targetColumn; else delete dst.targetColumn;
+    if (src.expectedLanes) dst.expectedLanes = src.expectedLanes; else delete dst.expectedLanes;
+    return dst;
+  }
+  App.copyPieceSplitFields = copyPieceSplitFields;
+  App.step2Pieces = function (b) {
+    if (!b) return [];
+    const live = App.S && b.id === App.viewBlot && App.mode === 'pieces' && G.View?.piecesLive?.(b);
+    return Array.isArray(live) ? live : (b.pieces || []);
+  };
+  App.step2Piece = function (b, pcOrId) {
+    if (!b) return null;
+    if (!pcOrId) return App.activeStep2Piece(b);
+    const pcs = App.step2Pieces(b);
+    if (typeof pcOrId === 'string') return pcs.find(p => p.id === pcOrId) || App.piece(b, pcOrId) || null;
+    return pcs.find(p => p.id === pcOrId.id) || pcOrId;
+  };
   App.effectivePieceSplit = function (b, pc) {
     if (!pc) return { dividers: [], segments: [{ col: 1, lanes: null }], customized: false };
+    const live = b && App.step2Pieces(b).find(p => p.id === pc.id);
     const orig = (b && App.piece(b, pc.id)) || pc;
-    const src = pc.splitCustomized || Array.isArray(pc.dividers) ? pc : orig;
-    if (src.splitCustomized || Array.isArray(src.dividers) || Number.isInteger(src.targetColumn) || src.expectedLanes) {
+    const src = hasOwnPieceSplit(pc) ? pc : (hasOwnPieceSplit(live) ? live : orig);
+    if (hasOwnPieceSplit(src)) {
       const divs = (src.dividers || [])
         .filter(d => d && Number.isFinite(+d.frac))
         .map((d, idx) => ({
@@ -906,19 +931,21 @@
   };
   App.blotSplitActive = function (b) {
     if (!b) return false;
-    if (b.pieces && b.pieces.length) {
-      if (b.pieces.some(pc => {
+    const pcs = App.step2Pieces(b);
+    if (pcs.length) {
+      if (pcs.some(pc => {
         const sp = App.effectivePieceSplit(b, pc);
         return sp.dividers.length > 0 || sp.segments.some(s => s.col > 1);
       })) return true;
-      if (b.pieces.every(pc => pc.splitCustomized)) return false;
+      if (pcs.every(pc => pc.splitCustomized)) return false;
     }
     return App.blotGroupLegacySplitActive(b);
   };
   App.activeStep2Piece = function (b) {
-    if (!b || !b.pieces || !b.pieces.length) return null;
-    const hit = App.selPiece && b.pieces.find(p => p.id === App.selPiece);
-    return hit || b.pieces[0];
+    const pcs = App.step2Pieces(b);
+    if (!b || !pcs.length) return null;
+    const hit = App.selPiece && pcs.find(p => p.id === App.selPiece);
+    return hit || pcs[0];
   };
   function mirrorLegacyFromPiece(b, pc) {
     if (!b || !pc) return;
@@ -941,9 +968,24 @@
       b.dividerLane = null; b.dividerFrac = null; b.leftLaneCount = null; b.rightLaneCount = null;
     }
   }
+  function syncPieceSplitMirrors(b, pc) {
+    if (!b || !pc) return;
+    const orig = App.piece(b, pc.id);
+    if (orig && orig !== pc) copyPieceSplitFields(pc, orig);
+    const editList = G.View?.piecesEditList?.(b) || G.View?.piecesLive?.(b);
+    const live = editList?.find(p => p.id === pc.id);
+    if (live && live !== pc) copyPieceSplitFields(pc, live);
+    const us = (b.userStrips || []).find(p => p.id === pc.id);
+    if (us && us !== pc) {
+      copyPieceSplitFields(pc, us);
+      if (App.analysis[b.id]) App.analysis[b.id]._strips = JSON.stringify(b.userStrips || null);
+    }
+    if (!orig) G.View?.markPiecesChanged?.();
+  }
   function materializeOtherPieces(b, exceptId) {
-    if (!b || !b.pieces) return;
-    b.pieces.forEach(p => {
+    if (!b) return;
+    const pcs = App.step2Pieces(b);
+    pcs.forEach(p => {
       if (p.id === exceptId || p.splitCustomized) return;
       const cur = App.effectivePieceSplit(b, p);
       p.splitCustomized = true;
@@ -951,11 +993,12 @@
       p.segments = JSON.parse(JSON.stringify(cur.segments));
       p.targetColumn = cur.segments[0]?.col || 1;
       p.expectedLanes = cur.dividers.length === 0 ? (cur.segments[0]?.lanes || null) : null;
+      syncPieceSplitMirrors(b, p);
     });
   }
   App.setPieceSplit = function (b, pcOrId, spec, opts) {
     if (!b) return null;
-    const pc = typeof pcOrId === 'string' ? App.piece(b, pcOrId) : pcOrId;
+    const pc = App.step2Piece(b, pcOrId);
     if (!pc) return null;
     if (!opts || !opts.skipMaterializeOthers) materializeOtherPieces(b, pc.id);
     const cur = App.effectivePieceSplit(b, pc);
@@ -991,11 +1034,12 @@
     pc.segments = segs;
     pc.targetColumn = segs[0]?.col || 1;
     pc.expectedLanes = divs.length === 0 ? (segs[0]?.lanes || null) : null;
+    syncPieceSplitMirrors(b, pc);
     if (!opts || !opts.skipMirror) mirrorLegacyFromPiece(b, pc);
     return App.effectivePieceSplit(b, pc);
   };
   App.addPieceDivider = function (b, pcOrId, atFrac) {
-    const pc = typeof pcOrId === 'string' ? App.piece(b, pcOrId) : (pcOrId || App.activeStep2Piece(b));
+    const pc = App.step2Piece(b, pcOrId);
     if (!b || !pc) return null;
     const cur = App.effectivePieceSplit(b, pc);
     const bounds = [0, ...cur.dividers.map(d => d.frac), 1];
@@ -1005,7 +1049,7 @@
       if (span > bestSpan) { bestSpan = span; bestSeg = i; }
     }
     let frac = Number.isFinite(+atFrac) ? clamp(+atFrac, 0.08, 0.92) : (bounds[bestSeg] + bounds[bestSeg + 1]) / 2;
-    if (cur.dividers.length === 0 && !Number.isFinite(+atFrac)) frac = App.legacyDividerFrac(b, pc) || 0.5;
+    if (cur.dividers.length === 0 && !Number.isFinite(+atFrac)) frac = cur.customized ? 0.5 : (App.legacyDividerFrac(b, pc) || 0.5);
     if (bestSpan < 0.14 && !Number.isFinite(+atFrac)) return cur;
     const insertIdx = cur.dividers.filter(d => d.frac < frac).length;
     const nextDivs = cur.dividers.slice();
@@ -1026,7 +1070,7 @@
     return App.setPieceSplit(b, pc, { dividers: nextDivs, segments: nextSegs });
   };
   App.removePieceDivider = function (b, pcOrId, divIdOrIndex) {
-    const pc = typeof pcOrId === 'string' ? App.piece(b, pcOrId) : (pcOrId || App.activeStep2Piece(b));
+    const pc = App.step2Piece(b, pcOrId);
     if (!b || !pc) return null;
     const cur = App.effectivePieceSplit(b, pc);
     const idx = typeof divIdOrIndex === 'number' ? divIdOrIndex : cur.dividers.findIndex(d => d.id === divIdOrIndex);
@@ -1038,100 +1082,125 @@
     App.selPiece = pc.id;
     return App.setPieceSplit(b, pc, { dividers: nextDivs, segments: nextSegs });
   };
+  function projectSplitOntoPiece(b, src, dst) {
+    const srcSplit = App.effectivePieceSplit(b, src);
+    const Fsrc = pFrame(src), Fdst = pFrame(dst);
+    const srcBoundsU = [-src.w / 2, ...srcSplit.dividers.map(d => (d.frac - 0.5) * src.w), src.w / 2];
+    const vAtDst = WB.toFrame(Fsrc, dst.cx, dst.cy)[1];
+    const dstLeftImg = WB.toImg(Fdst, -dst.w / 2, 0), dstRightImg = WB.toImg(Fdst, dst.w / 2, 0);
+    const uDst0InSrc = WB.toFrame(Fsrc, dstLeftImg[0], dstLeftImg[1])[0];
+    const uDst1InSrc = WB.toFrame(Fsrc, dstRightImg[0], dstRightImg[1])[0];
+    const loSrc = Math.min(uDst0InSrc, uDst1InSrc), hiSrc = Math.max(uDst0InSrc, uDst1InSrc);
+    const overlap = Math.min(src.w / 2, hiSrc) - Math.max(-src.w / 2, loSrc);
+    if (overlap < Math.min(src.w, dst.w) * 0.2) return null;
+    if (srcSplit.dividers.length === 0) {
+      return { dividers: [], segments: [{ col: srcSplit.segments[0]?.col || 1, lanes: null }] };
+    }
+    const projectedDivs = [], hittingOrigIndices = [];
+    srcSplit.dividers.forEach((d, idx) => {
+      const uSrc = (d.frac - 0.5) * src.w;
+      const ptOnLane = WB.toImg(Fsrc, uSrc, vAtDst);
+      const uOnDst = WB.toFrame(Fdst, ptOnLane[0], ptOnLane[1])[0];
+      const fracDst = uOnDst / Math.max(1, dst.w) + 0.5;
+      if (fracDst >= 0.08 && fracDst <= 0.92) {
+        const pxWidth = d.widthFrac > 0 ? d.widthFrac * src.w : null;
+        projectedDivs.push({
+          id: uid('md'),
+          frac: Math.round(fracDst * 1000) / 1000,
+          lane: null,
+          spanLanes: d.spanLanes || 1,
+          widthFrac: pxWidth ? Math.round(clamp(pxWidth / Math.max(1, dst.w), 0.02, 0.45) * 1000) / 1000 : null,
+          pinnedFrac: true
+        });
+        hittingOrigIndices.push(idx);
+      }
+    });
+    if (!projectedDivs.length) {
+      const uMid = (loSrc + hiSrc) / 2;
+      let segIdx = srcSplit.segments.length - 1;
+      for (let i = 0; i < srcBoundsU.length - 1; i++) {
+        if (uMid <= srcBoundsU[i + 1]) { segIdx = i; break; }
+      }
+      const matchedSeg = srcSplit.segments[segIdx] || { col: segIdx + 1, lanes: null };
+      const srcSegW = srcBoundsU[segIdx + 1] - srcBoundsU[segIdx];
+      const sameWidth = srcSegW > 0 && Math.abs(dst.w - srcSegW) / srcSegW < 0.22;
+      return { dividers: [], segments: [{ col: matchedSeg.col, lanes: sameWidth ? matchedSeg.lanes : null }] };
+    }
+    const dstBoundsFrac = [0, ...projectedDivs.map(d => d.frac), 1], nextSegs = [];
+    for (let k = 0; k < projectedDivs.length + 1; k++) {
+      const origSegIdx = k === 0 ? hittingOrigIndices[0] : (hittingOrigIndices[k - 1] + 1);
+      const origSeg = srcSplit.segments[origSegIdx] || { col: origSegIdx + 1, lanes: null };
+      const origSegW = srcBoundsU[origSegIdx + 1] - srcBoundsU[origSegIdx];
+      const dstSegW = (dstBoundsFrac[k + 1] - dstBoundsFrac[k]) * dst.w;
+      const sameWidth = origSegW > 0 && Math.abs(dstSegW - origSegW) / origSegW < 0.22;
+      nextSegs.push({ col: origSeg.col, lanes: sameWidth ? origSeg.lanes : null });
+    }
+    return { dividers: projectedDivs, segments: nextSegs };
+  }
+  App.initManualPieceSplit = function (b, pc) {
+    if (!b || !pc) return null;
+    const peers = App.step2Pieces(b).filter(q => q.id !== pc.id);
+    const splitPeers = peers.filter(q => App.effectivePieceSplit(b, q).dividers.length > 0);
+    if (splitPeers.length) {
+      let bestSpec = null, bestScore = -Infinity;
+      for (const ref of splitPeers) {
+        const spec = projectSplitOntoPiece(b, ref, pc);
+        if (!spec) continue;
+        const Fref = pFrame(ref), Fpc = pFrame(pc);
+        const l = WB.toFrame(Fref, ...WB.toImg(Fpc, -pc.w / 2, 0))[0];
+        const r = WB.toFrame(Fref, ...WB.toImg(Fpc, pc.w / 2, 0))[0];
+        const ov = Math.min(ref.w / 2, Math.max(l, r)) - Math.max(-ref.w / 2, Math.min(l, r));
+        const score = ov / Math.max(1, pc.w) - Math.abs(ref.cy - pc.cy) * 1e-4 + ref.w * 1e-5;
+        if (score > bestScore) { bestScore = score; bestSpec = spec; }
+      }
+      if (bestSpec) return App.setPieceSplit(b, pc, bestSpec, { skipMirror: true });
+    }
+    if (App.blotSplitActive(b)) {
+      let bestCol = 1, bestOv = 0;
+      for (const ref of peers) {
+        const sp = App.effectivePieceSplit(b, ref);
+        if (sp.dividers.length) continue;
+        const rx = xRange(ref), px = xRange(pc);
+        const ov = Math.min(rx[1], px[1]) - Math.max(rx[0], px[0]);
+        if (ov > bestOv && ov >= 0.25 * Math.min(rx[1] - rx[0], px[1] - px[0])) {
+          bestOv = ov; bestCol = sp.segments[0]?.col || 1;
+        }
+      }
+      return App.setPieceSplit(b, pc, { dividers: [], segments: [{ col: bestCol, lanes: null }] }, { skipMirror: true });
+    }
+    return App.setPieceSplit(b, pc, { dividers: [], segments: [{ col: 1, lanes: null }] }, { skipMirror: true });
+  };
   // Project source strip's dividers & segment columns by true image-space lane axis onto other strips in the same group.
   // Short already-cut strips (e.g. T-shaped top-left / top-right strips) that lie entirely inside one segment automatically
   // receive that segment's target column without a false internal divider; unequal-length trimmed strips get exact X projection!
   App.syncPieceSplitToAligned = function (b, sourcePcOrId) {
-    if (!b || !b.pieces || b.pieces.length < 2) return 0;
-    const src = typeof sourcePcOrId === 'string' ? App.piece(b, sourcePcOrId) : (sourcePcOrId || App.activeStep2Piece(b));
+    const pcs = App.step2Pieces(b);
+    if (!b || pcs.length < 2) return 0;
+    const src = App.step2Piece(b, sourcePcOrId);
     if (!src) return 0;
     const srcSplit = App.effectivePieceSplit(b, src);
-    const Fsrc = pFrame(src);
-    const srcBoundsU = [-src.w / 2, ...srcSplit.dividers.map(d => (d.frac - 0.5) * src.w), src.w / 2];
     let updated = 0;
-    b.pieces.forEach(dst => {
+    pcs.forEach(dst => {
       if (dst.id === src.id) {
         App.setPieceSplit(b, src, srcSplit, { skipMaterializeOthers: true, skipMirror: true });
         return;
       }
-      const Fdst = pFrame(dst);
-      // Project dst's horizontal extent onto src's u-axis along src's lane direction
-      const vAtDst = WB.toFrame(Fsrc, dst.cx, dst.cy)[1];
-      const dstLeftImg = WB.toImg(Fdst, -dst.w / 2, 0), dstRightImg = WB.toImg(Fdst, dst.w / 2, 0);
-      const uDst0InSrc = WB.toFrame(Fsrc, dstLeftImg[0], dstLeftImg[1])[0];
-      const uDst1InSrc = WB.toFrame(Fsrc, dstRightImg[0], dstRightImg[1])[0];
-      const loSrc = Math.min(uDst0InSrc, uDst1InSrc), hiSrc = Math.max(uDst0InSrc, uDst1InSrc);
-      const overlap = Math.min(src.w / 2, hiSrc) - Math.max(-src.w / 2, loSrc);
-      if (overlap < Math.min(src.w, dst.w) * 0.2) return; // unrelated non-aligned strip on another part of the tray
-
-      if (srcSplit.dividers.length === 0) {
-        App.setPieceSplit(b, dst, { dividers: [], segments: [{ col: srcSplit.segments[0]?.col || 1, lanes: null }] }, { skipMaterializeOthers: true, skipMirror: true });
-        updated++;
-        return;
-      }
-
-      const projectedDivs = [];
-      const hittingOrigIndices = [];
-      srcSplit.dividers.forEach((d, idx) => {
-        const uSrc = (d.frac - 0.5) * src.w;
-        const ptOnLane = WB.toImg(Fsrc, uSrc, vAtDst);
-        const uOnDst = WB.toFrame(Fdst, ptOnLane[0], ptOnLane[1])[0];
-        const fracDst = uOnDst / Math.max(1, dst.w) + 0.5;
-        if (fracDst >= 0.08 && fracDst <= 0.92) {
-          const pxWidth = d.widthFrac > 0 ? d.widthFrac * src.w : null;
-          projectedDivs.push({
-            id: uid('md'),
-            frac: Math.round(fracDst * 1000) / 1000,
-            lane: null,
-            spanLanes: d.spanLanes || 1,
-            widthFrac: pxWidth ? Math.round(clamp(pxWidth / Math.max(1, dst.w), 0.02, 0.45) * 1000) / 1000 : null,
-            pinnedFrac: true
-          });
-          hittingOrigIndices.push(idx);
-        }
-      });
-
-      if (!projectedDivs.length) {
-        // Short strip lies entirely inside one segment of src (e.g. T-shaped cut top-left or top-right strip!)
-        const uMid = (loSrc + hiSrc) / 2;
-        let segIdx = srcSplit.segments.length - 1;
-        for (let i = 0; i < srcBoundsU.length - 1; i++) {
-          if (uMid <= srcBoundsU[i + 1]) { segIdx = i; break; }
-        }
-        const matchedSeg = srcSplit.segments[segIdx] || { col: segIdx + 1, lanes: null };
-        const srcSegW = srcBoundsU[segIdx + 1] - srcBoundsU[segIdx];
-        const sameWidth = srcSegW > 0 && Math.abs(dst.w - srcSegW) / srcSegW < 0.22;
-        App.setPieceSplit(b, dst, {
-          dividers: [],
-          segments: [{ col: matchedSeg.col, lanes: sameWidth ? matchedSeg.lanes : null }]
-        }, { skipMaterializeOthers: true, skipMirror: true });
-        updated++;
-      } else {
-        const dstBoundsFrac = [0, ...projectedDivs.map(d => d.frac), 1];
-        const nextSegs = [];
-        for (let k = 0; k < projectedDivs.length + 1; k++) {
-          const origSegIdx = k === 0 ? hittingOrigIndices[0] : (hittingOrigIndices[k - 1] + 1);
-          const origSeg = srcSplit.segments[origSegIdx] || { col: origSegIdx + 1, lanes: null };
-          const origSegW = srcBoundsU[origSegIdx + 1] - srcBoundsU[origSegIdx];
-          const dstSegW = (dstBoundsFrac[k + 1] - dstBoundsFrac[k]) * dst.w;
-          const sameWidth = origSegW > 0 && Math.abs(dstSegW - origSegW) / origSegW < 0.22;
-          nextSegs.push({ col: origSeg.col, lanes: sameWidth ? origSeg.lanes : null });
-        }
-        App.setPieceSplit(b, dst, { dividers: projectedDivs, segments: nextSegs }, { skipMaterializeOthers: true, skipMirror: true });
-        updated++;
-      }
+      const spec = projectSplitOntoPiece(b, src, dst);
+      if (!spec) return;
+      App.setPieceSplit(b, dst, spec, { skipMaterializeOthers: true, skipMirror: true });
+      updated++;
     });
     mirrorLegacyFromPiece(b, src);
     return updated;
   };
   // Automatically group horizontally non-overlapping cut short strips into columns 1..K from left to right
   App.hasSideBySidePieces = function (b) {
-    const pcs = (b && b.pieces) || [];
+    const pcs = App.step2Pieces(b);
     for (let i = 0; i < pcs.length; i++) for (let j = i + 1; j < pcs.length; j++) if (sideBySide(pcs[i], pcs[j])) return true;
     return false;
   };
   App.autoAssignSideBySidePieces = function (b) {
-    const pcs = (b && b.pieces) || [];
+    const pcs = App.step2Pieces(b);
     if (pcs.length < 2) return 0;
     const unsplit = pcs.filter(pc => App.effectivePieceSplit(b, pc).dividers.length === 0);
     if (unsplit.length < 2) return 0;
@@ -1166,7 +1235,8 @@
   };
   App.setBlotSplit = function (b, patch) {
     if (!b || !patch) return;
-    const wasAutoOnly = !!b.autoSplitApplied && !(b.pieces || []).some(p => p.splitCustomized && !p.autoDetectedSplit);
+    const pcs = App.step2Pieces(b);
+    const wasAutoOnly = !!b.autoSplitApplied && !pcs.some(p => p.splitCustomized && !p.autoDetectedSplit);
     if (!patch.fromAuto) {
       b.splitUserTouched = true;
       delete b.autoSplitApplied;
@@ -1174,14 +1244,18 @@
     if (patch.mode === 'continuous') {
       b.dividerMode = 'continuous';
       b.dividerLane = null; b.dividerFrac = null; b.leftLaneCount = null; b.rightLaneCount = null;
-      (b.pieces || []).forEach(pc => {
+      const clearSplit = pc => {
         delete pc.splitCustomized;
         delete pc.autoDetectedSplit;
         delete pc.dividers;
         delete pc.segments;
         delete pc.targetColumn;
         delete pc.expectedLanes;
-      });
+      };
+      (b.pieces || []).forEach(clearSplit);
+      (G.View?.piecesEditList?.(b) || []).forEach(clearSplit);
+      (b.userStrips || []).forEach(clearSplit);
+      if (App.analysis[b.id]) App.analysis[b.id]._strips = JSON.stringify(b.userStrips || null);
       return;
     }
     if (patch.mode === 'split') b.dividerMode = 'split';
@@ -1210,10 +1284,9 @@
       b.dividerFrac = 0.5;
     }
     // If strips exist, apply to the active strip (or initialize widest strip + project onto aligned strips when first switching to split)
-    const pcs = b.pieces || [];
     if (pcs.length) {
       const anyCustom = pcs.some(p => p.splitCustomized && !p.autoDetectedSplit);
-      const activePc = (patch.pieceId && App.piece(b, patch.pieceId)) || App.activeStep2Piece(b);
+      const activePc = (patch.pieceId && App.step2Piece(b, patch.pieceId)) || App.activeStep2Piece(b);
       if (!anyCustom && patch.mode === 'split' && !patch.pieceOnly) {
         // Pick widest strip as projection anchor so T-shaped membranes split the full-width strip and auto-column the short cut strips!
         const widest = pcs.slice().sort((a, c) => c.w - a.w)[0];
@@ -1282,24 +1355,33 @@
   };
   App.autoDetectBlotSplits = function (b) {
     if (!b) return { splitStrips: 0, totalCols: 1 };
+    const pending = b.id === App.viewBlot && App.mode === 'pieces' && G.View?.piecesDirty?.() ? G.View.piecesEnd(true) : null;
+    if (pending) App.setPieces(b, pending);
     delete b.splitUserTouched;
     delete b.autoSplitApplied;
     b.dividerMode = 'continuous';
     b.dividerLane = null; b.dividerFrac = null; b.leftLaneCount = null; b.rightLaneCount = null;
-    (b.pieces || []).forEach(pc => {
+    const clearSplit = pc => {
       delete pc.splitCustomized;
       delete pc.autoDetectedSplit;
       delete pc.dividers;
       delete pc.segments;
       delete pc.targetColumn;
       delete pc.expectedLanes;
-    });
+    };
+    (b.pieces || []).forEach(clearSplit);
+    (b.userStrips || []).forEach(clearSplit);
     App.analyze(b);
     const A = App.analysis[b.id];
     let splitStrips = (b.pieces || []).filter(pc => (pc.dividers || []).length > 0).length;
     if (!splitStrips && A && A.autoPieceSplits) {
       splitStrips = App.applyAutoPieceSplits(b, A.autoPieceSplits);
     }
+    if (b.userStrips) {
+      b.pieces.forEach((pc, idx) => { if (b.userStrips[idx]) copyPieceSplitFields(pc, b.userStrips[idx]); });
+      if (App.analysis[b.id]) App.analysis[b.id]._strips = JSON.stringify(b.userStrips || null);
+    }
+    if (b.id === App.viewBlot && App.mode === 'pieces') G.View?.piecesStart?.();
     const maxCol = Math.max(1, ...(b.pieces || []).flatMap(pc => App.effectivePieceSplit(b, pc).segments.map(s => s.col || 1)));
     return { splitStrips, totalCols: maxCol };
   };
@@ -1312,18 +1394,24 @@
     // the white-light photo as taken, with where it lies on the grid (strips and ladder are read from it unresampled)
     const al = mk && App.alignOf(mk.id), mPcs = al && al.pieces ? (blot.pieces || []).filter(p => al.pieces[p.id]).map(p => ({ cx: p.cx, cy: p.cy, angle: p.angle, w: p.w, h: p.h, T: al.pieces[p.id] })) : [];
     const old = blot.pieces || [];
-    const hadManualSplit = blot.splitUserTouched || old.some(p => p.splitCustomized && !p.autoDetectedSplit) || (!blot.autoSplitApplied && App.blotGroupLegacySplitActive(blot));
-    const splitOn = App.blotSplitActive(blot);
+    const usList = blot.userStrips || [];
+    const hadManualSplit = blot.splitUserTouched
+      || old.some(p => p.splitCustomized && !p.autoDetectedSplit)
+      || usList.some(p => p.splitCustomized && !p.autoDetectedSplit)
+      || (!blot.autoSplitApplied && App.blotGroupLegacySplitActive(blot));
+    const splitOn = App.blotSplitActive(blot)
+      || usList.some(p => (Array.isArray(p.dividers) && p.dividers.length > 0) || (Array.isArray(p.segments) && p.segments.some(s => s.col > 1)) || (p.targetColumn > 1));
     const leftCount = splitOn ? ((blot.boxesReady && blot.leftLaneCountAtDetection !== undefined ? blot.leftLaneCountAtDetection : blot.leftLaneCount) || null) : null;
     const rightCount = splitOn ? ((blot.boxesReady && blot.rightLaneCountAtDetection !== undefined ? blot.rightLaneCountAtDetection : blot.rightLaneCount) || null) : null;
     let pieceSplits = null;
-    if (old.length) {
-      const refStrips = blot.userStrips || old;
+    const refStrips = blot.userStrips || old;
+    if (refStrips.length) {
       pieceSplits = refStrips.map(ref => {
-        const matched = old.find(p => p.id === ref.id) || old.find(p => Math.hypot(p.cx - ref.cx, p.cy - ref.cy) < 40 && Math.abs(p.w - ref.w) < 60);
-        if (!matched) return null;
+        if (hasOwnPieceSplit(ref)) return App.effectivePieceSplit(blot, ref);
+        const matched = old.find(p => p.id === ref.id) || (!blot.userStrips && old.find(p => Math.hypot(p.cx - ref.cx, p.cy - ref.cy) < 40 && Math.abs(p.w - ref.w) < 60));
+        if (!matched) return App.effectivePieceSplit(blot, ref);
         const tempPc = { ...matched, cx: ref.cx, cy: ref.cy, angle: ref.angle, w: ref.w, h: ref.h };
-        if (matched !== tempPc && Array.isArray(matched.dividers)) carryPieceSplitMeta(matched, tempPc);
+        if (matched !== tempPc && hasOwnPieceSplit(matched)) carryPieceSplitMeta(matched, tempPc);
         return App.effectivePieceSplit(blot, tempPc);
       });
     }
@@ -1351,6 +1439,10 @@
       taken.add(n); taken.add(o);
       n.id = o.id; n.marks = o.marks ? o.marks.map(m => Object.assign({}, m, carry(o, n, m.u, m.v))) : null;
       carryPieceSplitMeta(o, n);
+    });
+    if (blot.userStrips) fresh.forEach((n, k) => {
+      const us = blot.userStrips[k];
+      if (us && hasOwnPieceSplit(us)) copyPieceSplitFields(us, n);
     });
     blot.pieces = fresh;
     letterPieces(blot);
@@ -1516,9 +1608,21 @@
   /* the pieces of a membrane set by hand (moved, resized, turned, drawn, taken away): the analysis reads the
    * ladder in these from now on; the boxes stay where they are on the picture. null: found automatically again. */
   App.setPieces = function (blot, list) {
-    blot.userStrips = list ? list.map(p => ({ id: p.id, cx: p.cx, cy: p.cy, angle: Math.round(p.angle * 100) / 100, w: p.w, h: p.h })) : null;
+    blot.userStrips = list ? list.map(p => {
+      const entry = { id: p.id, cx: p.cx, cy: p.cy, angle: Math.round(p.angle * 100) / 100, w: p.w, h: p.h };
+      const orig = App.piece(blot, p.id);
+      if (hasOwnPieceSplit(p)) {
+        copyPieceSplitFields(p, entry);
+      } else if (hasOwnPieceSplit(orig)) {
+        const temp = { ...entry };
+        carryPieceSplitMeta(orig, temp);
+        copyPieceSplitFields(temp, entry);
+      }
+      return entry;
+    }) : null;
     App.reanalyze(blot);
     App.syncAlign();          // (pieces aligned on their own are resampled over their new outline)
+    G.View?.onPiecesCommitted?.(blot);
   };
   // after undo / redo: a membrane whose pieces set by hand differ from what was analysed is analysed again
   App.syncPieces = () => App.S.blots.forEach(b => { const A = App.analysis[b.id]; if (A && A._strips !== JSON.stringify(b.userStrips || null)) App.analyze(b); });

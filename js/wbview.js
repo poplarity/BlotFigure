@@ -453,18 +453,23 @@
   let pedit = null;            // {pcs: [{id, cx, cy, angle, w, h, letter}], sel, changed}
   let lastCapsules = [];
   const editing = () => App.mode === 'pieces' && pedit;
+  const cloneEditPiece = p => App.copyPieceSplitFields ? App.copyPieceSplitFields(p, { id: p.id, cx: p.cx, cy: p.cy, angle: p.angle, w: p.w, h: p.h, letter: p.letter }) : { id: p.id, cx: p.cx, cy: p.cy, angle: p.angle, w: p.w, h: p.h, letter: p.letter };
   function piecesStart() {
-    const b = App.blot(App.viewBlot), pcs = ((b && b.pieces) || []).map(p => ({ id: p.id, cx: p.cx, cy: p.cy, angle: p.angle, w: p.w, h: p.h, letter: p.letter }));
+    const b = App.blot(App.viewBlot), pcs = ((b && b.pieces) || []).map(cloneEditPiece);
     const initSel = (App.selPiece && pcs.some(p => p.id === App.selPiece)) ? App.selPiece : (pcs[0]?.id || null);
     App.selPiece = initSel;
-    pedit = { pcs, sel: initSel, changed: false };
+    pedit = { state: App.S, blotId: b ? b.id : null, pcs, sel: initSel, changed: false };
     fitFull();
   }
   function syncPiecesIfClean() {
-    if (!editing() || pedit.changed) return;
+    if (!editing()) return;
     const b = App.blot(App.viewBlot);
+    if (pedit.state !== App.S || (b && pedit.blotId !== b.id)) pedit.changed = false;
+    if (pedit.changed) return;
     if (b) {
-      pedit.pcs = (b.pieces || []).map(p => ({ id: p.id, cx: p.cx, cy: p.cy, angle: p.angle, w: p.w, h: p.h, letter: p.letter }));
+      pedit.state = App.S;
+      pedit.blotId = b.id;
+      pedit.pcs = (b.pieces || []).map(cloneEditPiece);
       if (!pedit.sel || !pedit.pcs.some(p => p.id === pedit.sel)) pedit.sel = pedit.pcs[0]?.id || null;
       App.selPiece = pedit.sel;
     }
@@ -475,7 +480,7 @@
   function pieceSplitLayout(b, pc) {
     if (!b || !pc || !App.effectivePieceSplit) return null;
     const orig = App.piece(b, pc.id) || pc;
-    const sp = App.effectivePieceSplit(b, orig);
+    const sp = App.effectivePieceSplit(b, pc);
     const isSel = pc.id === ((editing() && pedit.sel) || App.selPiece);
     const splitActive = sp.dividers.length > 0 || sp.segments.some(s => s.col > 1) || App.blotSplitActive(b);
     const F = pFrame(pc);
@@ -508,7 +513,7 @@
       const boundsU = [-pc.w / 2, ...dividers.map(d => d.u), pc.w / 2];
       for (let sIdx = 0; sIdx < sp.segments.length; sIdx++) {
         const seg = sp.segments[sIdx] || { col: sIdx + 1, lanes: null };
-        const midU = (boundsU[sIdx] + boundsU[sIdx + 1]) / 2;
+        const midU = isSel && K === 0 ? -pc.w * 0.22 : (boundsU[sIdx] + boundsU[sIdx + 1]) / 2;
         const pt = toScr(...WB.toImg(F, midU, -pc.h / 2));
         const lanePart = seg.lanes ? L(` · ${seg.lanes}道`, ` · ${seg.lanes}`) : (K > 0 ? L(' · 自动', ' · auto') : '');
         const label = L(`列${seg.col}${lanePart}`, `Col ${seg.col}${lanePart}`);
@@ -520,7 +525,7 @@
     }
 
     let addPill = null;
-    if (isSel && pc.w * view.s >= 90) {
+    if (isSel && pc.w * view.s >= 56) {
       const tr = toScr(...WB.toImg(F, pc.w / 2, -pc.h / 2));
       const addTxt = L('+M 分隔', '+M split');
       ctx.font = `700 10px ${FONT}`;
@@ -558,7 +563,7 @@
         ctx.fillText('×', g.delBox.x + g.delBox.w / 2 - 0.5, g.delBox.y + 11.5);
       }
     });
-    if (pc.w * view.s >= 95) {
+    if (pc.w * view.s >= 58) {
       const palette = ['#1e40af', '#0f766e', '#7c2d12', '#6d28d9', '#be123c'];
       lay.segments.forEach(seg => {
         if (lay.addPill && seg.box.x + seg.box.w > lay.addPill.x - 4 && lay.dividers.length === 0) {
@@ -651,7 +656,7 @@
     const pc = d.h.pc, o = d.orig;
     if (d.h.type === 'pcdiv' || d.h.type === 'pcdivw') {
       const b = App.blot(App.viewBlot);
-      const origPc = b && pc && (App.piece(b, pc.id) || pc);
+      const origPc = b && pc && (App.step2Piece ? App.step2Piece(b, pc) : (App.piece(b, pc.id) || pc));
       if (!b || !origPc) return;
       const F = pFrame(pc), [u] = WB.toFrame(F, p.x, p.y);
       const sp = App.effectivePieceSplit(b, origPc);
@@ -718,8 +723,12 @@
     const w = Math.abs(d.cur.x - d.p0.x), h = Math.abs(d.cur.y - d.p0.y);
     if (w * view.s < 12 || h * view.s < 12) return;
     // a new piece, upright on the picture (turn it with the dot)
+    const b = App.blot(App.viewBlot);
     const pc = { id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), cx: (d.p0.x + d.cur.x) / 2, cy: (d.p0.y + d.cur.y) / 2, angle: 0, w, h, letter: '+' };
     pedit.pcs.push(pc); pedit.sel = pc.id; pedit.changed = true;
+    App.selPiece = pc.id;
+    if (b && App.initManualPieceSplit) App.initManualPieceSplit(b, pc);
+    if (G.UI?.syncPieceSplitInputs) G.UI.syncPieceSplitInputs();
   }
 
   /* ---------- aligning a picture by hand ('align' mode): drag = shift, Shift+drag = turn about the membrane's
@@ -842,28 +851,32 @@
       pedit.sel = h.pc ? h.pc.id : pedit.sel;
       if (pedit.sel) App.selPiece = pedit.sel;
       if (h.type === 'pcdivadd' && b && h.pc) {
-        App.addPieceDivider(b, h.pc.id);
-        App.commit();
+        const isCommitted = !!App.piece(b, h.pc.id);
+        App.addPieceDivider(b, h.pc);
+        if (isCommitted) App.commit(); else { pedit.changed = true; G.UI?.piecesChanged?.(); }
         if (G.UI?.syncPieceSplitInputs) G.UI.syncPieceSplitInputs();
         draw(); e.preventDefault();
         return;
       }
       if (h.type === 'pcdivdel' && b && h.pc) {
-        App.removePieceDivider(b, h.pc.id, h.divId ?? h.divIdx);
-        App.commit();
+        const isCommitted = !!App.piece(b, h.pc.id);
+        App.removePieceDivider(b, h.pc, h.divId ?? h.divIdx);
+        if (isCommitted) App.commit(); else { pedit.changed = true; G.UI?.piecesChanged?.(); }
         if (G.UI?.syncPieceSplitInputs) G.UI.syncPieceSplitInputs();
         draw(); e.preventDefault();
         return;
       }
       if (h.type === 'pcsegcol' && b && h.pc) {
-        const origPc = App.piece(b, h.pc.id) || h.pc;
+        const isCommitted = !!App.piece(b, h.pc.id);
+        const origPc = App.step2Piece ? App.step2Piece(b, h.pc) : (App.piece(b, h.pc.id) || h.pc);
         const sp = App.effectivePieceSplit(b, origPc);
-        const maxCycle = Math.max(2, sp.segments.length + 1, App.layoutColumns().length + 1, ...b.pieces.flatMap(p => App.effectivePieceSplit(b, p).segments.map(s => s.col || 1)));
+        const allPcs = App.step2Pieces ? App.step2Pieces(b) : (b.pieces || []);
+        const maxCycle = Math.max(2, sp.segments.length + 1, App.layoutColumns().length + 1, ...allPcs.flatMap(p => App.effectivePieceSplit(b, p).segments.map(s => s.col || 1)));
         const nextSegs = JSON.parse(JSON.stringify(sp.segments));
         if (nextSegs[h.segIdx]) {
           nextSegs[h.segIdx].col = ((nextSegs[h.segIdx].col || 1) % Math.min(8, maxCycle)) + 1;
           App.setPieceSplit(b, origPc, { dividers: sp.dividers, segments: nextSegs });
-          App.commit();
+          if (isCommitted) App.commit(); else { pedit.changed = true; G.UI?.piecesChanged?.(); }
           if (G.UI?.syncPieceSplitInputs) G.UI.syncPieceSplitInputs();
         }
         draw(); e.preventDefault();
@@ -1011,7 +1024,11 @@
     }
     if (d.h.type === 'align') { if (d.moved) alignCommit(); return; }
     if (d.h.type === 'pcdiv' || d.h.type === 'pcdivw') {
-      if (d.moved) App.commit();
+      const b = App.blot(App.viewBlot), isCommitted = !!(b && d.h.pc && App.piece(b, d.h.pc.id));
+      if (d.moved) {
+        if (isCommitted) App.commit();
+        else if (pedit) { pedit.changed = true; G.UI?.piecesChanged?.(); }
+      }
       draw();
       return;
     }
@@ -1113,7 +1130,12 @@
       const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[k];
       if (dir) { pc.cx += dir[0] * (big ? 10 : 1); pc.cy += dir[1] * (big ? 10 : 1); }
       else if (k === '[' || k === ']' || k === '{' || k === '}') pc.angle = Math.round((pc.angle + (k === '[' || k === '{' ? -1 : 1) * (big ? 1 : 0.1)) * 100) / 100;
-      else if (k === 'Delete' || k === 'Backspace') { pedit.pcs = pedit.pcs.filter(p => p !== pc); pedit.sel = null; }
+      else if (k === 'Delete' || k === 'Backspace') {
+        pedit.pcs = pedit.pcs.filter(p => p !== pc);
+        pedit.sel = pedit.pcs[0]?.id || null;
+        App.selPiece = pedit.sel;
+        if (G.UI?.syncPieceSplitInputs) G.UI.syncPieceSplitInputs();
+      }
       else return;
       pedit.changed = true; e.preventDefault(); draw(); if (G.UI.piecesChanged) G.UI.piecesChanged();
       return;
@@ -1155,6 +1177,8 @@
       lanes: sg.lanes.map(l => { const [x, y] = WB.toImg(bx.F, l.u, vm), p = toScr(x, y); return [p.x, p.y]; }) };
   }
 
+  const prevViewSwap = App.onSwap;
+  App.onSwap = () => { if (pedit) pedit.changed = false; prevViewSwap?.(); };
   let resizeFrame=0;
   new ResizeObserver(()=>{if(!resizeFrame)resizeFrame=requestAnimationFrame(()=>{resizeFrame=0;resize();});}).observe(box);
   App.on(w => {
@@ -1239,5 +1263,11 @@
   }
   const probeCapsules = () => lastCapsules.slice();
   G.View = { draw, fitFull, fitRow, fitPiece, resize, curImage, dispCanvas, probe, probeMarks, probePieces, probeDivider, probePieceSegments, probeCapsules, selectedBoxScreenRect, selectPiece: id => { if (pedit) pedit.sel = id; App.selPiece = id; draw(); }, scrOf, toScr, probeScale: () => view.s, probeView: () => ({ s: view.s, ox: view.ox, oy: view.oy, panMode: panTool }), setPanMode, isPanMode: () => panTool, hitAt: hitTest, alignStart, alignEnd,
-    alignLive: () => align && Object.assign({}, align.T), piecesStart, piecesEnd, piecesDirty: () => !!pedit?.changed, piecesSel: () => pedit && pedit.pcs.find(p => p.id === pedit.sel) };
+    alignLive: () => align && Object.assign({}, align.T), piecesStart, piecesEnd,
+    piecesLive: b => (editing() && pedit.changed && pedit.state === App.S && (!b || pedit.blotId === b.id) ? pedit.pcs : null),
+    piecesEditList: b => (editing() && pedit.state === App.S && (!b || pedit.blotId === b.id) ? pedit.pcs : null),
+    onPiecesCommitted: b => { if (pedit && (!b || pedit.blotId === b.id)) { pedit.changed = false; syncPiecesIfClean(); } },
+    markPiecesChanged: () => { if (pedit && pedit.state === App.S) pedit.changed = true; },
+    piecesDirty: () => !!(pedit?.changed && pedit.state === App.S),
+    piecesSel: () => pedit && pedit.pcs.find(p => p.id === pedit.sel) };
 })(window);

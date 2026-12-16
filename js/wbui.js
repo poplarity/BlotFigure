@@ -1373,13 +1373,20 @@
   function renderPieceSplitBar(b) {
     const bar = $('pieceSplitBar'), multiBox = $('multiSegmentBox'), singleGrid = $('singleSplitGrid');
     if (!bar) return;
-    const pcs = (b && b.pieces) || [];
+    const pcs = App.step2Pieces ? App.step2Pieces(b) : ((b && b.pieces) || []);
     if (!b || !pcs.length) {
       bar.innerHTML = '';
       if (multiBox) multiBox.innerHTML = '';
       return;
     }
     const activePc = App.activeStep2Piece(b);
+    const isLiveNew = !!(activePc && !App.piece(b, activePc.id));
+    const step2Done = fn => e => {
+      if (!S()) return;
+      if (fn) fn(e);
+      if (isLiveNew) { G.View?.markPiecesChanged?.(); G.UI?.piecesChanged?.(); syncPieceSplitInputs(); G.View.draw(); }
+      else App.commit();
+    };
     const sp = App.effectivePieceSplit(b, activePc);
     const maxColChoice = Math.max(4, sp.segments.length + 1, App.layoutColumns().length + 1, ...pcs.flatMap(p => App.effectivePieceSplit(b, p).segments.map(s => s.col || 1)));
     const colOpts = sel => Array.from({ length: Math.min(8, maxColChoice) }, (_, i) => i + 1)
@@ -1430,17 +1437,17 @@
       syncPieceSplitInputs();
     });
     const colSel = $('pieceTargetColumn');
-    if (colSel) colSel.onchange = done(e => {
+    if (colSel) colSel.onchange = step2Done(e => {
       App.setPieceSplit(b, activePc, { dividers: [], segments: [{ col: +e.target.value || 1, lanes: sp.segments[0]?.lanes || null }] });
       syncPieceSplitInputs(); G.View.draw();
     });
     const addBtn = $('btnAddPieceDivider');
-    if (addBtn) addBtn.onclick = done(() => {
+    if (addBtn) addBtn.onclick = step2Done(() => {
       App.addPieceDivider(b, activePc);
       syncPieceSplitInputs(); G.View.draw();
     });
     const clrBtn = $('btnClearPieceDivider');
-    if (clrBtn) clrBtn.onclick = done(() => {
+    if (clrBtn) clrBtn.onclick = step2Done(() => {
       App.setPieceSplit(b, activePc, { dividers: [], segments: [{ col: sp.segments[0]?.col || 1, lanes: null }] });
       syncPieceSplitInputs(); G.View.draw();
     });
@@ -1454,6 +1461,7 @@
     const sbsBtn = $('btnAutoSideBySide');
     if (sbsBtn) sbsBtn.onclick = done(() => {
       const n = App.autoAssignSideBySidePieces(b);
+      if (G.View?.piecesLive?.()?.some(p => !App.piece(b, p.id))) G.View?.markPiecesChanged?.();
       syncPieceSplitInputs(); G.View.draw();
       if (n) toast(L('已按左右位置将并排短膜分配到独立排版列（Ctrl+Z 可撤销）', 'Assigned side-by-side strips to separate figure columns (Ctrl+Z to undo)'));
     });
@@ -1488,7 +1496,7 @@
       multiBox.innerHTML = rowsHtml.join('');
     }
     const singleSpan = $('singleDividerSpan');
-    if (singleSpan) singleSpan.onchange = done(e => {
+    if (singleSpan) singleSpan.onchange = step2Done(e => {
       const cur = App.effectivePieceSplit(b, activePc);
       if (!cur.dividers[0]) return;
       const nextDivs = JSON.parse(JSON.stringify(cur.dividers));
@@ -1497,7 +1505,7 @@
       App.setPieceSplit(b, activePc, { dividers: nextDivs, segments: cur.segments });
       syncPieceSplitInputs(); G.View.draw();
     });
-    multiBox.querySelectorAll('[data-seg-col]').forEach(sel => sel.onchange = done(e => {
+    multiBox.querySelectorAll('[data-seg-col]').forEach(sel => sel.onchange = step2Done(e => {
       const idx = +sel.dataset.segCol, cur = App.effectivePieceSplit(b, activePc);
       const nextSegs = JSON.parse(JSON.stringify(cur.segments));
       if (nextSegs[idx]) nextSegs[idx].col = +e.target.value || 1;
@@ -1513,16 +1521,16 @@
         if ($('dividerPreviewHint')) $('dividerPreviewHint').textContent = dividerSummaryText(b);
         G.View.draw();
       });
-      inp.addEventListener('change', done());
+      inp.addEventListener('change', step2Done());
     });
-    multiBox.querySelectorAll('[data-div-span]').forEach(sel => sel.onchange = done(e => {
+    multiBox.querySelectorAll('[data-div-span]').forEach(sel => sel.onchange = step2Done(e => {
       const idx = +sel.dataset.divSpan, cur = App.effectivePieceSplit(b, activePc);
       const nextDivs = JSON.parse(JSON.stringify(cur.dividers));
       if (nextDivs[idx]) { nextDivs[idx].spanLanes = +e.target.value || 1; nextDivs[idx].widthFrac = null; }
       App.setPieceSplit(b, activePc, { dividers: nextDivs, segments: cur.segments });
       syncPieceSplitInputs(); G.View.draw();
     }));
-    multiBox.querySelectorAll('[data-div-del]').forEach(btn => btn.onclick = done(() => {
+    multiBox.querySelectorAll('[data-div-del]').forEach(btn => btn.onclick = step2Done(() => {
       App.removePieceDivider(b, activePc, btn.dataset.divDel);
       syncPieceSplitInputs(); G.View.draw();
     }));
@@ -1556,20 +1564,26 @@
     const b = App.blot(App.viewBlot);
     if (b) { App.setBlotSplit(b, { mode: 'split' }); syncPieceSplitInputs(); G.View.draw(); }
   });
+  const step2FieldCommit = () => {
+    const b = S() && App.blot(App.viewBlot), pc = b && App.activeStep2Piece(b);
+    if (!b) return;
+    if (pc && !App.piece(b, pc.id)) { G.View?.markPiecesChanged?.(); G.UI?.piecesChanged?.(); syncPieceSplitInputs(); G.View.draw(); }
+    else App.commit();
+  };
   $('leftLanesBefore').addEventListener('input', e => {
     const b = S() && App.blot(App.viewBlot); if (!b) return;
     const v = e.target.value ? Math.max(1, Math.min(60, Math.round(+e.target.value) || 1)) : null;
     App.setBlotSplit(b, { mode: 'split', leftLaneCount: v, dividerLane: v ? v + 1 : b.dividerLane, dividerFrac: null });
     syncPieceSplitInputs(); G.View.draw();
   });
-  $('leftLanesBefore').addEventListener('change', done());
+  $('leftLanesBefore').addEventListener('change', step2FieldCommit);
   $('rightLanesBefore').addEventListener('input', e => {
     const b = S() && App.blot(App.viewBlot); if (!b) return;
     const v = e.target.value ? Math.max(1, Math.min(60, Math.round(+e.target.value) || 1)) : null;
     App.setBlotSplit(b, { mode: 'split', rightLaneCount: v, dividerFrac: null });
     syncPieceSplitInputs(); G.View.draw();
   });
-  $('rightLanesBefore').addEventListener('change', done());
+  $('rightLanesBefore').addEventListener('change', step2FieldCommit);
   $('dividerLane').addEventListener('input', e => {
     const b = S() && App.blot(App.viewBlot); if (!b) return;
     const v = e.target.value ? Math.max(1, Math.min(61, Math.round(+e.target.value) || 1)) : null;
@@ -1578,7 +1592,7 @@
     App.setBlotSplit(b, patch);
     syncPieceSplitInputs(); G.View.draw();
   });
-  $('dividerLane').addEventListener('change', done());
+  $('dividerLane').addEventListener('change', step2FieldCommit);
   function renderPieces() {
     syncDefaultLanes();
     syncPieceSplitInputs();
