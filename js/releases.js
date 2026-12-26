@@ -1,6 +1,20 @@
 /* Local bilingual release summaries, available without network access. */
 window.BlotFigureReleases = [
   {
+    "version": "0.16.1",
+    "date": "2026-12-26",
+    "zh": [
+      "修复第 2 步手动新建膜条（＋）无法点「＋M 分隔」或删除的问题，并修复改完泳道数后首击按钮失效与连续模式下手绘膜条切分列同步。",
+      "修复部分泳道加分组线时定量图报错白屏；定量下拉框、结果表与 CSV 改为友好列名，补齐弱内参/弱总蛋白警示，预览与导出语言保持一致。",
+      "优化多列 B# 与 ⋯ 避让不挡条带、目标箭头/括号浮窗防超屏、删在用自定义 Marker 自动回退内置型号、隐藏前两步成图条及 ROI 缩放按钮命名。"
+    ],
+    "en": [
+      "Fixed Step 2 manual strips (+) so +M divider, deletion and Next-step projection persist cleanly, along with first-click split bar actions after editing lane counts.",
+      "Fixed a quantification plot crash when group lines cover only part of the lanes; replaced internal column IDs with friendly labels, surfaced weak-denominator flags and matched plot export language to the preview.",
+      "Moved multi-column B# / ⋯ overlays clear of blot bands, kept arrow/bracket popovers inside narrow viewports, added custom-Marker delete fallback, hid figure tools on Steps 1–2 and clarified Chinese ROI zoom labels."
+    ]
+  },
+  {
     "version": "0.16.0",
     "date": "2026-12-14",
     "zh": [

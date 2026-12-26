@@ -2,11 +2,11 @@
 
 # BlotFigure
 
-> **v0.16.0：** 自动识别膜内分隔 Marker 并按逐膜条分段并列排版，支持一键统一裁切框高、原图框选/抓手切换、常用蛋白词库与整套组合复用；局部放大框支持右/列底/左停靠与成图直接拖拽，直接内存画布合成根治苹果浏览器导出缺图，新增有效清晰度大白话引导与一键改导 PPT、新实验默认预设、可视化自定义 Marker 构建/删除、泳道名手动换行、跳过 Marker 编号，定量支持按列独立内参及过曝/弱带照常出数与统计开关。原五步流程和独立曝光保持不变，见[导出与定量说明](#导出)。
+> **v0.16.1：** 修复第 2 步手动新建膜条（＋）的 `+M 分隔`/删除与首击按钮问题，修复部分泳道分组线时定量图白屏崩溃并统一友好列名与弱分母警示，多列 `B#`/`⋯` 移至图外零遮挡，优化箭头/括号浮窗视口限高、删在用自定义 Marker 自动回退及前两步界面整洁度（完整延续 v0.16.0 多 Marker 分列、放大框拖拽、直接画布导出与按列定量）。原五步流程和独立曝光保持不变，见[导出与定量说明](#导出)。
 
 **把一次 Western blot 实验的原始图片做成可投稿的成图 —— 在浏览器里完成，离线可用。**
 
-[**下载单文件 HTML**](https://github.com/poplarity/BlotFigure/releases/download/v0.16.0/BlotFigure-v0.16.0.html) · [在线使用](https://poplarity.github.io/BlotFigure/) · [English](README.md)
+[**下载单文件 HTML**](https://github.com/poplarity/BlotFigure/releases/download/v0.16.1/BlotFigure-v0.16.1.html) · [在线使用](https://poplarity.github.io/BlotFigure/) · [English](README.md)
 
 [![CI](https://github.com/poplarity/BlotFigure/actions/workflows/ci.yml/badge.svg)](https://github.com/poplarity/BlotFigure/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -19,13 +19,13 @@
 
 **只需下载一个文件，用浏览器打开就能做图。不用安装、不用解压，也不用注册 GitHub。**
 
-1. **[点击下载 BlotFigure-v0.16.0.html](https://github.com/poplarity/BlotFigure/releases/download/v0.16.0/BlotFigure-v0.16.0.html)**，约 1.4 MB，保存到桌面或"下载"文件夹。
+1. **[点击下载 BlotFigure-v0.16.1.html](https://github.com/poplarity/BlotFigure/releases/download/v0.16.1/BlotFigure-v0.16.1.html)**，约 1.4 MB，保存到桌面或"下载"文件夹。
 2. **双击刚下载的文件。** 它会在浏览器中打开；如果打开的是记事本等软件，右键文件 → **打开方式** → 选择 Firefox、Chrome、Edge 或 Safari。
 3. **把一次实验的全部图片拖进去**：每张膜的各次曝光，加上一张看得见 Marker 的图（白光图，或白光 + 化学发光的复合图）。然后按左边的 5 步走，最后点 **导出 PNG**。
 
 这一个 HTML 文件已经包含完整界面和处理功能。保存后可以断网使用，也可以把同一个文件直接发给同事。
 
-**认准文件名：** 下载的是 **BlotFigure-v0.16.0.html**，不是仓库里的 **index.html**，也不是 **Source code (zip)** 或 **Source code (tar.gz)**。如果进入了[版本下载页](https://github.com/poplarity/BlotFigure/releases/latest)，展开 **Assets（附件）**，只点结尾为 **.html** 的文件即可。
+**认准文件名：** 下载的是 **BlotFigure-v0.16.1.html**，不是仓库里的 **index.html**，也不是 **Source code (zip)** 或 **Source code (tar.gz)**。如果进入了[版本下载页](https://github.com/poplarity/BlotFigure/releases/latest)，展开 **Assets（附件）**，只点结尾为 **.html** 的文件即可。
 
 **下次接着做：** 关闭前点 **文件 → 保存项目**（Ctrl+S）。得到的 **.blotfig** 项目文件包含全部图片和所有调整，下次用 BlotFigure 打开即可继续，换电脑也行。
 
@@ -142,7 +142,7 @@
 
 ## 版本
 
-当前版本 **0.16.0**：支持膜内多处分隔 Marker 自动识别与逐膜条分段并列排版、按需一键统一裁切框高、原图框选/抓手切换、常用蛋白词库与整套组合复用、桌面界面精简焕新；支持局部放大框右/列底/左侧停靠与直接拖拽、直接内存画布合成导出（根治苹果浏览器缺图）、有效清晰度大白话提示与一键改导 PPT、新实验默认预设、可视化自定义 Marker 构建/删除、泳道名手动换行、跳过 Marker 从 1 编号，以及定量工作台按列独立内参和过曝/极弱条带照常出数提醒。保留五步成图与独立曝光。详见[更新记录](CHANGELOG.md)。
+当前版本 **0.16.1**：修复第 2 步手动新建膜条（＋）的 `+M 分隔`、删除与跨步持久化及分隔栏首击响应，修复部分泳道加分组线时定量图崩溃，将定量界面与 CSV 统一为友好列名、补齐弱内参/弱总蛋白警示并保持预览导出同语言，多列 `B#`/`⋯` 移至图外安全区零遮挡，修复目标箭头/括号浮窗窄窗超屏、删除在用自定义 Marker 自动回退内置型号、前两步隐藏成图工具条与 ROI 编辑器中文按钮区分（完整延续 0.16.0 的多 Marker 分列、放大框拖拽、直接画布导出与按列定量）。保留五步成图与独立曝光。详见[更新记录](CHANGELOG.md)。
 
 ## 隐私
 

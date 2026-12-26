@@ -4,6 +4,21 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-26
+
+Step 2 manual strip divider fixes, quantification partial-group plot crash fix, multi-column overlay polish, and narrow-desktop / bilingual usability improvements.
+
+**中文摘要**
+- **第 2 步手动膜条与分列交互修复**：修复手动新建膜条（`＋`）上无法添加 `＋M 分隔`、无法删除以及切入第 3 步后分隔元数据丢失的问题（并正确支持 T 字形剪膜智能归列与跨条投影）；修复输完泳道数后直接单击分隔栏按钮首击被吞、连续模式下手绘膜条切分列不联动以及自动识别提示文案与实际按钮名不一致的问题；保留手动拖拽的分隔位置比例，并恢复大孔数自由输入不被误截断。
+- **定量工作台稳定性与诚实提示修复**：修复仅给部分泳道画分组线时定量图报 `TypeError` 白屏且顶栏停留在“5 成图”的严重缺陷；统一预览与导出的泳道编号和当前界面语言（所见即所得）；将定量下拉框、结果表标题、原始信号表及导出 CSV 中暴露的内部列代号全部替换为友好列名（`第 1 列 / Column 1` 或自定义列标题）；贯通弱内参（`control_weak`）与弱总蛋白（`total_weak`）警示到表格、悬停提示、明细和定量图；中文 ROI 编辑器将缩放按钮改名为「看全排」以区分「整排」拖动模式，并修复切语言时瞬间重复 DOM。
+- **成图排版、浮窗与存储稳健性打磨**：多列排版将 `B#` 与 `⋯` 移至成图外侧安全区，彻底清零对条带像素与蛋白名的遮挡；目标条带箭头与行旁括号浮窗改在挂载格式栏后再限高定位，确保 `1280×800` 下“删除 / 完成”完整可见且字重/颜色单行对齐；步骤 1 与步骤 2 隐藏成图格式化工具条与空白尺寸读数；修复第 4 步左侧提示被底部按钮截半、删除在用自定义 Marker 自动回退星标/默认内置型号、预设“应用”按钮切实更新 Marker、历史改名按 `Esc` 不再关闭重开弹窗、删膜条清理幽灵框同时保留微出框蛋白盒，以及损坏/不支持图片与畸形模板/备份的友好拦截。
+
+### Fixed
+- **Step 2 manual strip controls (`4eb0fb9`) & split-bar UX:** fixed manually drawn strips (`+`) ignoring `+M divider` and `×` delete controls or dropping divider metadata on Next → Step 3 (with T-shape column projection and undo/project persistence); replaced destructive `#pieceSplitBar` re-renders with delegated handlers so clicking toolbar buttons right after editing lane counts fires on the first click; kept newly drawn Continuous-mode strips participating when switching to Split mode; aligned auto-detect guidance to the real `+ Add M divider` button; and preserved pinned divider fractions while keeping Step 2 lane counts unrestricted.
+- **Quantification plot crash, friendly labels & weak-denominator flags:** guarded ungrouped buckets in `js/wbquantplot.js` (`candidate.group &&`) so partial Group Lines render and export cleanly without `TypeError` and `qOpen()` highlights `Quant` reliably; unified figure lane numbers and WYSIWYG plot export language; replaced raw internal column IDs (`main` / `col...`) with friendly column labels (`Column 1` / `第 1 列` or custom title) across controls, tables and CSV exports; surfaced `control_weak` and `total_weak` through `laneWeak`, badges, tooltips, details and plots; removed duplicate Chinese `整排` ROI button labels (`看全排` for Fit row) and synchronous-disposed replaced `#qRoiDialog` nodes on language switch.
+- **Multi-column overlays, popovers & desktop polish:** placed multi-column `B#` and `⋯` controls cleanly outside figure edges (0 overlap with blot bands or protein names at `1440×900` and `1280×800`); attached formatting buttons before `placePopNear` so arrow and bracket popovers keep Done/Delete inside `1280×800` viewports with inline Colour/Weight alignment; hid `#figureToolbar` and empty `#figSize` on Steps 1–2; fixed Step 4 sidebar hint clipping above `#next4`, EN `1440×900` raw-header `White Marker` clipping, and `1280×800` `Box / Pan` labels.
+- **Resilience & state integrity:** fell back in-use deleted custom Markers to the starred/default built-in ladder instead of `null`; restored explicit `App.applyPreset` Marker switching; prevented Escape during history inline rename from closing and reopening `#libraryDlg`; fixed `carryRows` to drop ghost boxes on deleted strips while preserving overhanging boxes on retained strips; kept `ghostBox` click-snapping scoped to horizontal overlaps; avoided double rasterisation during drag in `updatePreview`; added friendly error handling for corrupt/unsupported images and malformed templates/presets/Marker backups; and added `tests/audit-regressions.mjs`.
+
 ## [0.16.0] - 2026-12-14
 
 Multi-Marker column routing, streamlined desktop workspace, dockable zoom insets, resilient quantification and direct-canvas raster exports.

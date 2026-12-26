@@ -1,6 +1,6 @@
 # 下载一个文件，开始做图
 
-`0.16.0` 已包含[桌面编辑功能](desktop-editing.zh-CN.md)、多 Marker 自动分列排版、放大框停靠拖拽、直接画布合成导出及可选的[成图后定量工作台](../README.zh-CN.md#导出)。
+`0.16.1` 已包含[桌面编辑功能](desktop-editing.zh-CN.md)、多 Marker 自动分列排版、放大框停靠拖拽、直接画布合成导出及可选的[成图后定量工作台](../README.zh-CN.md#导出)。
 
 [English](getting-started.md) · [返回项目介绍](../README.zh-CN.md)
 
@@ -10,7 +10,7 @@
 
 ## 1. 下载
 
-**[点击下载 BlotFigure-v0.16.0.html](https://github.com/poplarity/BlotFigure/releases/download/v0.16.0/BlotFigure-v0.16.0.html)**，保存到桌面或"下载"文件夹。
+**[点击下载 BlotFigure-v0.16.1.html](https://github.com/poplarity/BlotFigure/releases/download/v0.16.1/BlotFigure-v0.16.1.html)**，保存到桌面或"下载"文件夹。
 
 这是完整的工具，约 1.4 MB。网页界面、样式和图像处理代码都已经装在这个文件里。
 
