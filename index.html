@@ -19,7 +19,7 @@
       <input type="file" id="fileInput" multiple accept=".tif,.tiff,.png,.jpg,.jpeg,.bmp" hidden></label>
     <button class="cache-status" id="cacheStatus" data-en="Recent" title="历史项目">历史项目</button>
     <div class="menu-wrap">
-      <button class="text-btn" id="btnFile" data-en="File ▾">文件 ▾</button>
+      <button class="text-btn" id="btnFile" aria-haspopup="true" aria-expanded="false" aria-controls="fileMenu" data-en="File ▾">文件 ▾</button>
       <div class="menu hidden" id="fileMenu">
         <label><span data-en="Add pictures…">添加图片…</span><small data-en="Other exposures, a white-light picture or another membrane of the same experiment">同一次实验的其他曝光、白光图或另一张膜</small><input type="file" id="fileInput3" multiple accept=".tif,.tiff,.png,.jpg,.jpeg,.bmp" hidden></label>
         <label><span data-en="Open project…">打开项目…</span><small data-en=".blotfig project file (all pictures and annotations)">.blotfig 项目文件（含全部图片和标注）</small><input type="file" id="projInput" accept=".blotfig" hidden></label>
@@ -44,7 +44,7 @@
     <button class="icon-btn lang-btn" id="btnLang">EN</button>
     <select id="dpiTop" title="导出分辨率" data-en-title="Export resolution"><option value="300">300 dpi</option><option value="600" selected>600 dpi</option><option value="1200">1200 dpi</option></select>
     <div class="menu-wrap">
-      <div class="split"><button class="btn primary" id="btnPNG" data-en="Export PNG">导出 PNG</button><button class="btn primary caret" id="btnExportMenu" title="更多导出格式" aria-label="更多导出格式" data-en-title="More export formats">▾</button></div>
+      <div class="split"><button class="btn primary" id="btnPNG" data-en="Export PNG">导出 PNG</button><button class="btn primary caret" id="btnExportMenu" title="更多导出格式" aria-label="更多导出格式" data-en-title="More export formats" data-en-aria-label="More export formats" aria-haspopup="true" aria-expanded="false" aria-controls="exportMenu">▾</button></div>
       <div class="menu hidden right" id="exportMenu">
         <button id="btnTIFF"><span data-en="TIFF (LZW)">TIFF（LZW）</span><small data-en="Preserves annotation colours; grayscale otherwise">保留标注颜色，纯灰度时导出灰度</small></button>
         <button id="btnPPTX"><span data-en="PowerPoint (editable .pptx)">PowerPoint（可编辑 .pptx）</span><small data-en="Editable text and shapes; each protein image keeps its full source for recropping">文字、标注可编辑；各蛋白图片保留全图，可恢复裁切</small></button>
@@ -346,8 +346,8 @@
         <span id="boxDimensions" class="box-dimensions hidden"></span>
         <button class="btn sm ghost unify-h-btn hidden" id="btnUnifyHeightStage" title="把各蛋白框统一为相同原图裁切高度（不拉伸像素）" data-en-title="Unify source-pixel crop height across protein boxes (no pixel stretching)" data-en="Unify crop height">统一裁切高度</button>
         <div class="seg raw-drag-seg hidden" id="rawDragMode" role="group" aria-label="左键拖动方式" data-en-aria-label="Left-drag mode">
-          <button type="button" id="btnRawBox" class="on" aria-pressed="true" title="框选模式（快捷键 V）：左键调整框，在空白处左键拖动可框选或新画框" data-en-title="Box / Select (V): left-drag boxes to edit, or drag on empty space to box-select / draw"><svg class="raw-tool-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="2.2" width="9.2" height="9.2" rx="1.5" stroke-dasharray="2.3 1.9"/><path d="M10.2 10.2 14 11.6l-1.7.8-.8 1.7z" fill="currentColor" stroke-width="1.1"/></svg><span class="raw-tool-lbl" data-en="Box">框选</span></button>
-          <button type="button" id="btnRawPan" aria-pressed="false" title="抓手模式（快捷键 H，或临时按住空格）：左键拖动任意位置平移视图" data-en-title="Hand / Pan (H, or hold Space): left-drag anywhere to pan view"><svg class="raw-tool-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 7.5V3.4a1.1 1.1 0 0 1 2.2 0v3.8m0-.4V2.8a1.1 1.1 0 0 1 2.2 0v4.4m0-.2V3.8a1.1 1.1 0 0 1 2.2 0v5.7a4.3 4.3 0 0 1-4.3 4.3H7.4a4.2 4.2 0 0 1-3.6-2L2.3 9.3a1.1 1.1 0 0 1 1.8-1.2l1.1 1.2V4.7a1.1 1.1 0 0 1 2.2 0"/></svg><span class="raw-tool-lbl" data-en="Pan">抓手</span></button>
+          <button type="button" id="btnRawBox" class="on" aria-pressed="true" aria-label="框选模式（V）" data-en-aria-label="Box / Select (V)" title="框选模式（快捷键 V）：左键调整框，在空白处左键拖动可框选或新画框" data-en-title="Box / Select (V): left-drag boxes to edit, or drag on empty space to box-select / draw"><svg class="raw-tool-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="2.2" width="9.2" height="9.2" rx="1.5" stroke-dasharray="2.3 1.9"/><path d="M10.2 10.2 14 11.6l-1.7.8-.8 1.7z" fill="currentColor" stroke-width="1.1"/></svg><span class="raw-tool-lbl" data-en="Box">框选</span></button>
+          <button type="button" id="btnRawPan" aria-pressed="false" aria-label="抓手模式（H）" data-en-aria-label="Hand / Pan (H)" title="抓手模式（快捷键 H，或临时按住空格）：左键拖动任意位置平移视图" data-en-title="Hand / Pan (H, or hold Space): left-drag anywhere to pan view"><svg class="raw-tool-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 7.5V3.4a1.1 1.1 0 0 1 2.2 0v3.8m0-.4V2.8a1.1 1.1 0 0 1 2.2 0v4.4m0-.2V3.8a1.1 1.1 0 0 1 2.2 0v5.7a4.3 4.3 0 0 1-4.3 4.3H7.4a4.2 4.2 0 0 1-3.6-2L2.3 9.3a1.1 1.1 0 0 1 1.8-1.2l1.1 1.2V4.7a1.1 1.1 0 0 1 2.2 0"/></svg><span class="raw-tool-lbl" data-en="Pan">抓手</span></button>
         </div>
         <button class="btn sm ghost" id="fitFull" title="整张膜（滚轮缩放，选「抓手」或按住空格可左键平移）" data-en-title="Whole membrane (wheel zooms; choose Pan or hold Space to left-drag)" data-en="Fit">全图</button>
         <button class="btn sm ghost" id="fitSel" title="放大到选中的那一行的框" data-en-title="Zoom to the selected row's boxes" data-en="Selected">选中行</button>
@@ -405,7 +405,7 @@
   </main>
 </div>
 
-<div id="popover" class="popover hidden" role="dialog"></div>
+<div id="popover" class="popover hidden" role="dialog" aria-label="选项" data-en-aria-label="Options"></div>
 <textarea id="floatEd" class="float-ed float-ta hidden" rows="1" autocomplete="off" spellcheck="false"></textarea>
 <!-- group labels: several lines (Shift+Enter) -->
 <textarea id="floatTa" class="float-ed float-ta hidden" rows="1" autocomplete="off" spellcheck="false"></textarea>
@@ -426,9 +426,9 @@
 <div id="warnings"></div>
 <div id="toasts"></div>
 
-<div id="helpDlg" class="dlg hidden"><div class="dlg-body">
+<div id="helpDlg" class="dlg hidden" role="dialog" aria-modal="true" aria-label="帮助" data-en-aria-label="Help"><div class="dlg-body">
   <button class="btn sm" id="btnHelpUpdates" data-en="Release history">更新日志</button>
-  <button class="dlg-x" id="btnHelpClose" title="关闭" aria-label="关闭" data-en-title="Close">×</button>
+  <button class="dlg-x" id="btnHelpClose" title="关闭" aria-label="关闭" data-en-title="Close" data-en-aria-label="Close">×</button>
   <h3 data-en="Follow the steps for a new experiment; later expand any tool directly to continue editing">新实验按顺序确认；之后随时展开各步骤修改，切换时保留进度</h3>
   <ol>
     <li data-en-html="<b>Marker picture</b>: drop all pictures of the experiment at once (every exposure + a picture that shows the marker: a white-light picture, or white light merged with chemiluminescence). Each image group has one marked &quot;★ Marker picture&quot;; if it is wrong, click &quot;Use as marker picture&quot; under the right one; a wrong kind is changed in the picture's ⋯ menu. How it guesses: the file name first (Marker / White / Merge → marker picture; Chemi / ECL → exposure), otherwise the picture itself: a white-light picture is a large bright membrane on a dark tray."><b>图片分组与 Marker 参考图</b>：把这次实验所有图片一次拖进来（各次曝光 + 看得见 Marker 的图：白光图，或白光 + 化学发光的复合图）。每个图片组选择一张标"★ Marker 图"，不对就点对的那张下面的"设为 Marker 图"；类型认错了在图片的 ⋯ 里改。怎么猜的：先看文件名（Marker / White / 白光 / Merge / 复合 → Marker 图；Chemi / ECL / 曝光 → 曝光图），看不出时看图：白光图是一大片亮的膜放在暗的托盘上。</li>
@@ -461,7 +461,7 @@
     <li data-en-html="<b>Independent regions</b>: each protein region has its own exposure and levels. Up/down dragging only reorders; dropping over another row does not merge it. For an older combined row, use &quot;Detach and edit separately&quot; in step 3; &quot;Detach all&quot; handles every legacy combined row."><b>区域各自独立</b>：每个蛋白区域分别选择曝光、调整亮度；上下拖动只排序，落在另一行上也不会合并。旧项目已合并的区域，在第 3 步点"解除绑定，分别编辑"；也可点"全部解除绑定"。</li>
     <li data-en-html="<b>The membrane moved between captures</b> (more substrate added, strips lifted and put back): the white-light pictures show it is the same membrane and every picture is aligned to one position (the whole membrane, or each strip on its own); thumbnails say &quot;aligned&quot;. If it is off, use the picture's ⋯ → &quot;Align by hand…&quot;: drag the picture on the membrane view until the bands sit in the boxes, Shift+drag or [ ] rotates, arrow keys nudge; &quot;Don't align&quot; uses it as taken. Wrong group: drag the thumbnail to the correct group in step 1; selected pictures move together."><b>两次拍摄之间膜挪动过</b>（补过底物、膜条拿起来又放回去）：工具按白光图认出是同一张膜，把每张图对齐到同一位置（整张膜一起动，或每条膜条各自动），缩略图上标"已对齐"。不准的话点那张图的 ⋯ →"手动对齐…"：在膜图上拖动图片让条带落进框里，Shift+拖动或 [ ] 旋转，方向键微调；"不对齐"按原样使用。分组错了，在第 1 步把缩略图拖到正确图片组；可多选一起拖动。</li>
     <li data-en-html="<b>Only some lanes / a column cut from the middle</b>: choose the column range in step 5, or untick &quot;Show&quot; under &quot;Cut single columns&quot; (a gap is left automatically)."><b>只出部分泳道 / 剪掉中间一列</b>：在第 5 步选列范围，或在逐列剪除里取消"显示"（自动留白分隔）。</li>
-    <li data-en-html="<b>Molecular weights or protein names on the other side</b>: left / right under &quot;Layout&quot; in step 5; band borders, font sizes and lane width under &quot;More layout&quot;; the journal column presets set the total width."><b>分子量刻度或蛋白名换到另一边</b>：第 5 步"版式"里选左边 / 右边；条带加边框、字号、每泳道宽度在"更多版式"里；按期刊栏宽可以直接设成图总宽。</li>
+    <li data-en-html="<b>Molecular weights or protein names on the other side</b>: left / right under &quot;Layout&quot; in step 5; band borders, line width and row gap under &quot;Lines, spacing &amp; more&quot;; the journal column presets set the total width."><b>分子量刻度或蛋白名换到另一边</b>：第 5 步"版式"里选左边 / 右边；条带加边框、线宽与行距在"线条、间距与更多版式"里；按期刊栏宽可以直接设成图总宽。</li>
     <li data-en-html="<b>Before export</b>: the pre-flight check lists unnamed proteins, saturated rows, text below 5 pt, thin lines, an effective resolution below 300 dpi or a figure wider than a double column, with one-click fixes where possible (it can be turned off in the export menu)."><b>导出前</b>：导出前检查会列出没填名字的蛋白、过曝的行、小于 5 pt 的字、太细的线、低于 300 dpi 的有效分辨率、超过双栏宽度等问题，能改的带一键修正（可在导出菜单里关闭）。</li>
   </ul>
   <h3 data-en="Rules (journal image policies)">规范（期刊图像要求）</h3>
@@ -474,7 +474,7 @@
   <p class="muted small"><button class="link" id="btnTourAgain" data-en="Show the interface tour again">再看一遍界面引导</button> · <a href="https://github.com/poplarity/BlotFigure" target="_blank" rel="noopener" data-en="Source code and issues (GitHub)">源代码与问题反馈（GitHub）</a> · <span id="helpVersion"></span></p>
 </div></div>
 
-<div id="tour" class="tour hidden">
+<div id="tour" class="tour hidden" role="dialog" aria-modal="true" aria-label="界面引导" data-en-aria-label="Interface tour">
   <div class="tour-card" data-at="panel" data-en-html="<b>① Left: one step at a time</b>Look at each step, fix what needs fixing, then click &quot;Next&quot;. Finished steps turn green and can be opened again at any time; the top bar says what to do now."><b>① 左边：一步一步来</b>每一步看一眼、需要就改，再点"下一步"。做完的步骤变绿，可以随时点开再改；顶栏写着现在该做什么。</div>
   <div class="tour-card" data-at="rawCol" data-en-html="<b>② Middle: edit on the picture</b>Strips in step 2, protein boxes in step 3, marker bands in step 4. Wheel zooms; Space or right-drag pans."><b>② 中间：在图上直接改</b>第 2 步改膜条，第 3 步改蛋白框，第 4 步点 Marker 条带。滚轮缩放，空格或右键拖动平移。</div>
   <div class="tour-card" data-at="figCol" data-en-html="<b>③ Right: the figure</b>Appears from step 3. Click the grey text to type protein and lane names; drag bands up/down to reorder, left/right to align lanes."><b>③ 右边：成图</b>第 3 步起出现。点灰色文字输入蛋白名、泳道名；上下拖条带排顺序，左右拖对齐泳道。</div>

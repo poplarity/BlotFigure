@@ -17,6 +17,75 @@
   const modLabel = row => row.segs.map(App.boxLabel).join('+') || '—';
   const shortLabel = row => row.segs.length > 1 ? App.boxLabel(row.segs[0]) + ' +' + (row.segs.length - 1) : modLabel(row);
 
+  /* Shared desktop modal behaviour: focus enters the dialog, Tab stays inside, Escape closes it and focus
+   * returns to a visible opener. Dialogs still show/hide themselves; this only adds the missing behaviour. */
+  const Modal = (() => {
+    const stack = [], selector = 'a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+    const visible = el => !!(el && el !== document.body && el !== document.documentElement && el.isConnected && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+    const focusables = el => [...el.querySelectorAll(selector)].filter(n => !n.closest('.hidden') && n.tabIndex >= 0 && visible(n));
+    const isOpen = el => !!(el && !el.classList.contains('hidden'));
+    let openedSeq = 0;
+    // topmost open dialog = the one opened most recently, not the one registered last
+    const top = () => stack.filter(e => isOpen(e.el)).reduce((best, e) => !best || (e.openedAt || 0) >= (best.openedAt || 0) ? e : best, null);
+    document.addEventListener('keydown', e => {
+      const t = top(); if (!t) return;
+      if (e.key === 'Escape' && !e.isComposing) {
+        if (e.defaultPrevented) return;
+        e.preventDefault(); e.stopPropagation();
+        if (t.onEscape) t.onEscape(e); else t.close();
+        return;
+      }
+      if (e.key === 'Tab') {
+        // Always move focus ourselves: WebKit skips links in native Tab order, so a boundary-only
+        // trap lets Tab leave the dialog even when the first or last item is a link.
+        const f = focusables(t.el);
+        e.preventDefault(); e.stopPropagation();
+        if (!f.length) return;
+        const a = document.activeElement;
+        let i = f.indexOf(a);
+        if (i < 0) { f[e.shiftKey ? f.length - 1 : 0].focus({ preventScroll: true }); return; }
+        i = e.shiftKey ? (i === 0 ? f.length - 1 : i - 1) : (i === f.length - 1 ? 0 : i + 1);
+        f[i].focus({ preventScroll: true });
+      }
+    }, true);
+    return {
+      register(el, opts) {
+        const existing = stack.find(e => e.el === el);
+        if (existing) { Object.assign(existing, opts); return existing; }
+        const entry = { el, ...opts }; stack.push(entry); return entry;
+      },
+      opened(el, { opener, initial, focus = true } = {}) {
+        const e = stack.find(x => x.el === el); if (!e) return;
+        if (!e.open) {
+          e.open = true;
+          e.openedAt = ++openedSeq;
+          const a = opener || (document.activeElement && !el.contains(document.activeElement) ? document.activeElement : null);
+          if (a) e.opener = a;
+        }
+        const init = initial ?? e.initial;
+        if (!focus) return;
+        const list = focusables(el);
+        let target = typeof init === 'function' ? init(el) : init;
+        if (typeof target === 'string') target = el.querySelector(target);
+        if (!target || !el.contains(target) || !visible(target)) {
+          target = list.find(n => !n.classList.contains('dlg-x') && !n.classList.contains('x')) || list[0];
+        }
+        target?.focus({ preventScroll: true });
+      },
+      closed(el, { restore = true } = {}) {
+        const e = stack.find(x => x.el === el); if (!e) return;
+        const was = e.open, opener = e.opener; e.open = false; e.opener = null;
+        if (!restore || !was) return;
+        let target = visible(opener) ? opener : null;
+        if (!target && typeof e.fallback === 'function') target = e.fallback();
+        if (target && visible(target)) target.focus({ preventScroll: true });
+      },
+      isOpen, focusables, top,
+      visible
+    };
+  })();
+  G.Modal = Modal;
+
   /* ---------- feedback ---------- */
   function toast(msg, ms) {
     const box = $('toasts');
@@ -185,7 +254,13 @@
         `${lw.length} pictures are not 16-bit TIFF and are read as 8-bit: low dynamic range, saturated pixels are hard to tell. If your imager exports 16-bit TIFF, use that`) : lw[0], 6000);
     }
   }
-  ['fileInput', 'fileInput2', 'fileInput3'].forEach(id => $(id).addEventListener('change', e => { $('fileMenu').classList.add('hidden'); (G.Extras ? G.Extras.importFiles([...e.target.files], true) : addFiles(e.target.files)); e.target.value = ''; }));
+  const menuHide = id => { const m = $(id); if (m) m.classList.add('hidden'); const b = $(id === 'fileMenu' ? 'btnFile' : 'btnExportMenu'); if (b) b.setAttribute('aria-expanded', 'false'); };
+  function hideMenus(restore) {
+    const openFile = !$('fileMenu').classList.contains('hidden'), openExport = !$('exportMenu').classList.contains('hidden');
+    menuHide('fileMenu'); menuHide('exportMenu');
+    if (restore) { if (openExport) $('btnExportMenu').focus(); else if (openFile) $('btnFile').focus(); }
+  }
+  ['fileInput', 'fileInput2', 'fileInput3'].forEach(id => $(id).addEventListener('change', e => { menuHide('fileMenu'); (G.Extras ? G.Extras.importFiles([...e.target.files], true) : addFiles(e.target.files)); e.target.value = ''; }));
   async function loadDemo() {
     App.busy(true, L('生成示例膜图…', 'Making the example blots…'));
     await new Promise(r => setTimeout(r, 30));
@@ -223,34 +298,50 @@
   });
 
   /* ---------- top bar ---------- */
-  $('btnUndo').onclick = () => App.undo();
+  $('btnUndo').onclick = () => { if (!G.View?.cancelPendingPieces?.()) App.undo(); };
   $('btnRedo').onclick = () => App.redo();
-  $('btnHelp').onclick = () => $('helpDlg').classList.remove('hidden');
-  $('btnHelpClose').onclick = () => $('helpDlg').classList.add('hidden');
-  $('btnExportMenu').onclick = e => { e.stopPropagation(); $('fileMenu').classList.add('hidden'); $('exportMenu').classList.toggle('hidden'); };
-  $('btnFile').onclick = e => { e.stopPropagation(); $('exportMenu').classList.add('hidden'); $('fileMenu').classList.toggle('hidden'); };
+  function openHelp() {
+    const dlg = $('helpDlg'); if (!dlg.classList.contains('hidden')) return;
+    dlg.classList.remove('hidden');
+    Modal.opened(dlg, { initial: dlg.querySelector('.dlg-x') || dlg.querySelector('button') });
+  }
+  function closeHelp() {
+    const dlg = $('helpDlg'); if (dlg.classList.contains('hidden')) return;
+    dlg.classList.add('hidden');
+    Modal.closed(dlg);
+  }
+  Modal.register($('helpDlg'), { close: closeHelp, fallback: () => $('btnHelp') });
+  $('helpDlg').addEventListener('mousedown', e => { if (e.target === $('helpDlg')) closeHelp(); });
+  $('btnHelp').onclick = openHelp;
+  $('btnHelpClose').onclick = closeHelp;
+  $('btnExportMenu').onclick = e => { e.stopPropagation(); menuHide('fileMenu'); const open = $('exportMenu').classList.contains('hidden'); $('exportMenu').classList.toggle('hidden', !open); $('btnExportMenu').setAttribute('aria-expanded', String(open)); };
+  $('btnFile').onclick = e => { e.stopPropagation(); menuHide('exportMenu'); const open = $('fileMenu').classList.contains('hidden'); $('fileMenu').classList.toggle('hidden', !open); $('btnFile').setAttribute('aria-expanded', String(open)); };
   $('fileMenu').addEventListener('click', e => e.stopPropagation());
   $('exportMenu').addEventListener('click', e => { if (e.target.closest('.menu-check')) e.stopPropagation(); });   // (a tick keeps the menu open)
-  document.addEventListener('click', () => { $('exportMenu').classList.add('hidden'); $('fileMenu').classList.add('hidden'); });
+  document.addEventListener('click', () => hideMenus(false));
   /* the interface language: what is open was built in the old one — finished first (a popover, the text editor
    * on the figure, the menus); then everything the script writes is written again (the static page: i18n.js) */
   if (G.I18N) {
     if ($('btnLang')) {
       $('btnLang').onclick = () => {
         closePop(); if (edit) closeEd(false);
-        $('exportMenu').classList.add('hidden'); $('fileMenu').classList.add('hidden');
+        hideMenus(false);
         G.I18N.set(G.I18N.lang === 'en' ? 'zh' : 'en');
       };
     }
     G.I18N.onChange(() => {
+      const tb = $('toasts'); if (tb) tb.innerHTML = '';       // toasts written in the old language would stay stale
       if (S()) { App.setMode(App.mode); App.emit('change'); }    // (the open mode's banner, then every panel)
       else offerDraft();
     });
   }
   /* ---------- projects ---------- */
+  let savingProject = false;
   async function saveProject() {
-    $('fileMenu').classList.add('hidden');
+    menuHide('fileMenu');
     if (!S()) { toast(L('还没有内容可保存', 'Nothing to save yet')); return; }
+    if (savingProject) return;
+    savingProject = true;
     App.busy(true, L('保存项目…', 'Saving project…'));
     try {
       await G.UI.flushPending(); const blob = await App.saveProject();
@@ -258,11 +349,11 @@
       App.saved = App.hist[App.hist.length - 1];
       const mb = (blob.size / 1048576).toFixed(1);
       toast(L(`已保存项目（${mb} MB）：下次"文件 → 打开项目"接着做`, `Saved project (${mb} MB). Open it later with File → Open project.`), 3600);
-    } catch (e) { alert(L('保存失败：', 'Could not save: ') + e.message); } finally { App.busy(false); }
+    } catch (e) { alert(L('保存失败：', 'Could not save: ') + e.message); } finally { savingProject = false; App.busy(false); }
   }
   $('btnSaveProj').onclick = saveProject;
   $('projInput').addEventListener('change', async e => {
-    const f = e.target.files[0]; e.target.value = ''; $('fileMenu').classList.add('hidden');
+    const f = e.target.files[0]; e.target.value = ''; menuHide('fileMenu');
     if (!f) return;
     if (G.Extras && !(await G.Extras.archiveCurrent())) return;
     try { const n = await App.openProject(f); toast(L(`已打开项目：${n} 张图片`, `Opened project: ${pl(n, 'picture')}`)); } catch (err) { alert(L('打开失败：', 'Could not open: ') + err.message); }
@@ -272,18 +363,22 @@
   window.addEventListener('beforeunload', e => { if (!App.leaving && S() && (G.View.piecesDirty() || (S().rows.length && App.hist.length > 1 && App.hist[App.hist.length - 1] !== App.saved && !(App.cacheStatus==='saved' && App.cachedSnapshot===JSON.stringify(App.S))))) { e.preventDefault(); e.returnValue = ''; } });
   /* ---------- style files, resets (as GelFigure's file menu) ---------- */
   $('btnSaveTpl').onclick = () => {
-    $('fileMenu').classList.add('hidden');
+    menuHide('fileMenu');
     if (!S() || !S().rows.length) { toast(L('先做出一张图，再保存整图模板', 'Make a figure first, then save its template')); return; }
     G.Export.download(new Blob([JSON.stringify(App.template(), null, 2)], { type: 'application/json' }), 'blot_style.json');
     toast(L('已保存整图模板：同系列实验在「文件 → 套用整图模板」一键复用', 'Saved figure template. Reuse it via File → Apply figure template.'), 3600);
   };
   $('tplInput').addEventListener('change', async e => {
-    const f = e.target.files[0]; e.target.value = ''; $('fileMenu').classList.add('hidden');
+    const f = e.target.files[0]; e.target.value = ''; menuHide('fileMenu');
     if (!f) return;
     if (!S() || !S().rows.length) { toast(L('先做到第 3 步（有了蛋白框），再套用整图模板', 'Get to step 3 (protein boxes) first, then apply a template')); return; }
     try {
-      const t = JSON.parse(await f.text());
-      if (!t || !t.blotfigTemplate) throw new Error(L('不是 BlotFigure 整图模板文件', 'Not a BlotFigure template file'));
+      let t;
+      try { t = JSON.parse(await f.text()); }
+      catch (e) { throw new Error(L('这个文件不是有效的 JSON，请选择由 BlotFigure 导出的整图模板文件。', 'This file is not valid JSON. Choose a figure template exported by BlotFigure.')); }
+      if (!t || typeof t !== 'object' || !t.blotfigTemplate) throw new Error(L('不是 BlotFigure 整图模板文件', 'Not a BlotFigure template file'));
+      if (!Array.isArray(t.lanes) || !Array.isArray(t.proteins) || (t.groups != null && !Array.isArray(t.groups)) || (t.conditions != null && !Array.isArray(t.conditions)) || (t.ladders != null && !Array.isArray(t.ladders)))
+        throw new Error(L('模板文件内容不完整或格式不对，请重新导出整图模板。', 'The template file is incomplete or malformed. Export the figure template again.'));
       const fl = App.figLanes().length, vis = S().rows.filter(r => !r.hidden).length;
       const tl = (t.lanes || []).length, tp = (t.proteins || []).length;
       if (tl !== fl || tp !== vis) {
@@ -295,7 +390,7 @@
     } catch (err) { alert(L('模板载入失败：', 'Could not apply the template: ') + err.message); }
   });
   $('btnResetAll').onclick = () => {
-    $('fileMenu').classList.add('hidden');
+    menuHide('fileMenu');
     if (!S()) return;
     if (App.hist[App.hist.length - 1] === App.initial) {
       toast(App.initialAsOpened ? L('现在就是打开项目时的样子', 'This is already how the project was when opened')
@@ -311,22 +406,32 @@
   $('btnNew').onclick = () => G.Extras?.newProject();
   window.addEventListener('keydown', e => {
     const tag = (e.target.tagName || '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable || composing(e) || e.defaultPrevented || e.repeat) return;
+    const passiveInput = tag === 'input' && /^(checkbox|radio|button|submit|range|file)$/i.test(e.target.type || '');
+    // Escape while a focused input sits inside an open popover/menu must still close that layer first.
+    if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) {
+      if (!$('exportMenu').classList.contains('hidden') || !$('fileMenu').classList.contains('hidden')) { hideMenus(true); e.preventDefault(); return; }
+      if (popOpen) { e.preventDefault(); closePop(); return; }
+    }
+    if ((tag === 'input' && !passiveInput) || tag === 'textarea' || tag === 'select' || e.target.isContentEditable || composing(e) || e.defaultPrevented || e.repeat) return;
     if (inQuant() && (e.key === 'Backspace' || e.key === 'Delete' || (e.altKey && ['ArrowUp', 'ArrowDown'].includes(e.key)))) {
       e.preventDefault(); return;
     }
     if ((e.key === 'Backspace' || e.key === 'Delete') && S() && App.boxSelection().length && !App.mode && (e.target === $('previewBox') || e.target === document.body)) { e.preventDefault(); deleteSelectedBoxes(); return; }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? App.redo() : App.undo(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      if (!e.shiftKey && G.View?.cancelPendingPieces?.()) return;
+      e.shiftKey ? App.redo() : App.undo();
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); App.redo(); }
     if (e.key === 'Escape' && inQuant()) {
-      if (!$('helpDlg').classList.contains('hidden')) { $('helpDlg').classList.add('hidden'); return; }
+      if (!$('helpDlg').classList.contains('hidden')) { closeHelp(); return; }
       if (popOpen) { closePop(); return; }
       if (document.body.classList.contains('q-set-open')) { document.body.classList.remove('q-set-open'); return; }
       qClose(); return;                               // (the workspace is one more mode to leave)
     }
     if(e.key==='Escape' && App.selectedBoxes.size){App.selectBoxes([]);App.emit('select');e.preventDefault();return;}
     if (e.key === 'Escape') {
-      if (!$('helpDlg').classList.contains('hidden')) { $('helpDlg').classList.add('hidden'); return; }
+      if (!$('helpDlg').classList.contains('hidden')) { closeHelp(); return; }
       if (popOpen) { closePop(); return; }            // (one thing at a time: the popover, then the mode)
       // (the modes of steps 2 and 4 last as long as the step)
       if (App.mode && App.mode !== 'pieces' && App.mode !== 'marks') App.setMode(null);
@@ -364,8 +469,10 @@
     const lab = { block: L('需处理', 'Fix'), warn: L('注意', 'Warning'), info: L('提示', 'Note') };
     const seriousLeft = items.filter(i => i.level === 'block' || i.level === 'warn').length;
     if ($('pfLead')) {
-      $('pfLead').textContent = seriousLeft
-        ? L(`发现 ${seriousLeft} 项可能影响清晰度或投稿规范的提醒，可一键处理后继续：`, `Found ${seriousLeft} item${seriousLeft > 1 ? 's' : ''} affecting sharpness or journal compliance:`)
+      $('pfLead').textContent = items.length
+        ? (seriousLeft
+          ? L(`共 ${items.length} 项提醒（${seriousLeft} 项需优先处理，其余为提示），可一键处理后继续：`, `Found ${items.length} item${items.length > 1 ? 's' : ''}${seriousLeft < items.length ? ` (${seriousLeft} need attention, the rest are notes)` : ''}; fix what you can and continue:`)
+          : L(`共 ${items.length} 项提示（均不阻断导出），可直接继续导出。`, `Found ${items.length} note${items.length > 1 ? 's' : ''} (none blocks export) — ready to export.`))
         : L('主要提醒已处理完毕，可直接继续导出。', 'Flagged issues resolved — ready to export.');
     }
     const fixedHtml = pfSession.fixed.map(fn => `<div class="pf-item is-fixed"><span class="lv fixed">${L('已修正', 'Fixed')}</span><div class="pf-content"><span class="tx">${esc(fn())}</span></div></div>`).join('');
@@ -411,6 +518,7 @@
         pfSession = null;
         $('preflightDlg').classList.add('hidden');
         if ($('pfOff').checked) { pref('preflight', '0'); $('preflightOn').checked = false; }
+        Modal.closed($('preflightDlg'));
         resolve(ok);
       };
       pfSession = { targetKind: kind, fixed: [], close };
@@ -421,11 +529,11 @@
       $('pfGo').onclick = () => close(true);
       if ($('pfClose')) $('pfClose').onclick = () => close(false);
       const firstAction = $('pfList').querySelector('[data-pf-pptx],[data-fix]') || $('pfBack');
-      firstAction?.focus({ preventScroll: true });
+      Modal.opened($('preflightDlg'), { initial: firstAction });
     });
   }
+  Modal.register($('preflightDlg'), { close: () => { if (pfSession) pfSession.close(false); }, fallback: () => $('btnPNG') });
   $('preflightDlg').addEventListener('click', e => { if (e.target === $('preflightDlg') && pfSession) pfSession.close(false); });
-  $('preflightDlg').addEventListener('keydown', e => { if (e.key === 'Escape' && !e.isComposing && pfSession) { e.preventDefault(); e.stopPropagation(); pfSession.close(false); } });
   const exportTexts = () => ({ Software: 'BlotFigure ' + App.VERSION, Description: App.summaryText() });
   async function exportRaster(kind) {
     if (needFigure() || !(await preflight(kind))) return;
@@ -478,6 +586,7 @@
     if (a >= 100) return v.toFixed(0);
     if (a >= 1) return v.toFixed(2);
     if (a >= 0.01) return v.toFixed(3);
+    if (a === 0) return '0';
     return v.toExponential(1);
   };
   const qFit = f => f && (f.worst || f.fit);
@@ -536,8 +645,8 @@
     qState.sourceChanged = qLastSignature != null && signature !== qLastSignature;
     qLastSignature = signature;
     updatePreview();                 // the stage got wider: the figure has to be re-fitted, not just re-marked
-    qRender();
     renderSteps();
+    qRender();
     updateCoach();
   }
   function qClose() {
@@ -566,6 +675,7 @@
   }
 
   function qRender() {
+    if (qRaf) { cancelAnimationFrame(qRaf); qRaf = 0; }
     if (!inQuant() || !S()) return;
     const restoreRoiFocus = document.activeElement?.id === 'qEditRoi';
     $('qSourceStatus').textContent = qState.sourceChanged ? L('成图已改变，定量已刷新', 'Figure changed; measurements refreshed') : L('与当前成图同步', 'Following the current figure');
@@ -597,6 +707,10 @@
     ['none', L('不归一化', 'No normalisation'), L('只给体积，不给比值', 'Volumes only, no ratios')]
   ];
 
+  const qColLabel = (b, idx) => {
+    const c = (b && b.column) || App.layoutColumns().find(x => x.id === b?.id);
+    return c ? columnName(c) : L(`第 ${(idx ?? 0) + 1} 列`, `Column ${(idx ?? 0) + 1}`);
+  };
   function qPanel(blocks, flat, fitById) {
     const s = App.quantSettings();
     // four options, each with one line of why: a dropdown would hide the reason a choice matters
@@ -611,7 +725,6 @@
       const multiCols = blocks.length > 1;
       const perCol = multiCols && s.controlScope === 'per-column';
       const colsWithLoading = multiCols ? blocks.filter(b => b.rows.some(x => App.isLoading(x.row))) : [];
-      const colLabelOf = (b, idx) => (b.column && b.column.title && b.column.title.trim()) || L(`第 ${idx + 1} 列`, `Column ${idx + 1}`);
       if (multiCols) {
         html += `<div class="q-ctrl-scope" role="radiogroup" aria-label="${esc(L('内参配对范围', 'Control pairing scope'))}">`
           + `<button type="button" id="qCtrlScopeShared" class="${!perCol ? 'on' : ''}" aria-checked="${!perCol}">${L('全图共用一行内参', 'One shared control')}</button>`
@@ -630,9 +743,9 @@
           const ownOpts = b.rows.map(x => `<option value="${esc(x.row.id)}"${x.row.id === curCtrl ? ' selected' : ''}>${esc(qNm(x.row))}${App.isLoading(x.row) ? L('（建议）', ' (suggested)') : ''}</option>`).join('');
           const otherOpts = flat.filter(o => o.b.id !== b.id).map(({ x, b: ob }) => {
             const oIdx = blocks.indexOf(ob);
-            return `<option value="${esc(x.row.id)}"${x.row.id === curCtrl ? ' selected' : ''}>${esc(qNm(x.row))} · ${esc(colLabelOf(ob, oIdx))}</option>`;
+            return `<option value="${esc(x.row.id)}"${x.row.id === curCtrl ? ' selected' : ''}>${esc(qNm(x.row))} · ${esc(qColLabel(ob, oIdx))}</option>`;
           }).join('');
-          return `<div class="qrow"><label for="qColCtrl_${idx}">${esc(colLabelOf(b, idx))}</label>`
+          return `<div class="qrow"><label for="qColCtrl_${idx}">${esc(qColLabel(b, idx))}</label>`
             + `<select id="qColCtrl_${idx}" data-col-control="${esc(b.id)}"><option value="">${L('（未指定）', '(not chosen)')}</option>`
             + `<optgroup label="${esc(L('本列蛋白', 'This column'))}">${ownOpts}</optgroup>`
             + (otherOpts ? `<optgroup label="${esc(L('跨列共用其他列蛋白', 'Share from other columns'))}">${otherOpts}</optgroup>` : '')
@@ -640,8 +753,10 @@
         }).join('') + `</div>`
           + `<p class="hint">${L('各排版列分别除以该列所选的内参（如通长 GAPDH 拆入左右两列时，左列配左半 GAPDH、右列配右半 GAPDH，互不串道）。', 'Each layout column divides by its own selected loading control (e.g. left column paired with left GAPDH and right column with right GAPDH).')}</p>`;
       } else {
+        const hiddenControlRow = s.controlRow && !flat.some(o => o.x.row.id === s.controlRow) ? App.row(s.controlRow) : null;
         html += `<div class="qrow"><label for="qControl">${L('统一内参', 'Figure control')}</label><select id="qControl"><option value="">${L('（未指定）', '(not chosen)')}</option>`
-          + flat.map(({ x, b }) => `<option value="${esc(x.row.id)}"${x.row.id === s.controlRow ? ' selected' : ''}>${esc(qNm(x.row))}${blocks.length > 1 ? ' · ' + esc(b.column.title || b.id) : ''}${App.isLoading(x.row) ? L('（建议）', ' (suggested)') : ''}</option>`).join('')
+          + (hiddenControlRow ? `<option value="${esc(hiddenControlRow.id)}" selected>${esc(qNm(hiddenControlRow))}${L('（已隐藏）', ' (hidden)')}</option>` : '')
+          + flat.map(({ x, b, bi }) => `<option value="${esc(x.row.id)}"${x.row.id === s.controlRow ? ' selected' : ''}>${esc(qNm(x.row))}${blocks.length > 1 ? ' · ' + esc(qColLabel(b, bi)) : ''}${App.isLoading(x.row) ? L('（建议）', ' (suggested)') : ''}</option>`).join('')
           + `</select></div><p class="hint">${L('应用于当前成图的所有目标，按成图泳道编号逐道相除。请确认目标与内参同编号泳道对应同一样本；图片组不限制内参选择。', 'Applies to all targets in this figure, paired by figure-lane number. Confirm matching lanes represent the same samples; image groups do not restrict the control choice.')}</p>`;
       }
     } else if (s.method === 'total') {
@@ -740,7 +855,7 @@
     $('qReferences').innerHTML = blocks.map((block, index) => {
       const choices = App.columnData(block.id).groups || [], selected = s.referenceGroups[block.id] || '';
       const missing = selected && !choices.some(group => App.quantGroupKey(group) === selected);
-      return `<div class="qrow"><label for="qReference${index}">${esc(blocks.length > 1 ? (block.column.title || block.id) : L('相对对照', 'Reference group'))}</label>`
+      return `<div class="qrow"><label for="qReference${index}">${esc(blocks.length > 1 ? qColLabel(block, index) : L('相对对照', 'Reference group'))}</label>`
         + `<select id="qReference${index}" data-reference-column="${esc(block.id)}"><option value="">${L('不缩放，显示内参比值', 'None — show control ratios')}</option>`
         + (missing ? `<option value="${esc(selected)}" selected>${L('原对照组已改变，请重选', 'Reference changed — choose again')}</option>` : '')
         + choices.map(group => { const key = App.quantGroupKey(group); return `<option value="${esc(key)}"${key === selected ? ' selected' : ''}>${esc(group.text || `${group.from}–${group.to}`)}</option>`; }).join('') + '</select></div>';
@@ -748,7 +863,7 @@
     $('qReferences').querySelectorAll('select').forEach(select => select.onchange = () => {
       App.setQuant({ referenceGroups: { ...App.quantSettings().referenceGroups, [select.dataset.referenceColumn]: select.value || null } }); qRender();
     });
-    $('qTargets').innerHTML = flat.filter(({ x }) => !x.isControl).map(({ b, x }) => `<label><input type="checkbox" data-target="${esc(x.row.id)}"${x.target ? ' checked' : ''}><span>${esc(qNm(x.row))}${blocks.length > 1 ? ' · ' + esc(b.column.title || b.id) : ''}</span></label>`).join('');
+    $('qTargets').innerHTML = flat.filter(({ x }) => !x.isControl).map(({ b, bi, x }) => `<label><input type="checkbox" data-target="${esc(x.row.id)}"${x.target ? ' checked' : ''}><span>${esc(qNm(x.row))}${blocks.length > 1 ? ' · ' + esc(qColLabel(b, bi)) : ''}</span></label>`).join('');
     $('qTargets').querySelectorAll('input').forEach(input => input.onchange = () => {
       const targets = [...$('qTargets').querySelectorAll('input:checked')].map(target => target.dataset.target);
       App.setQuant({ targets }); qRender();
@@ -792,6 +907,8 @@
     if (flags.includes('target_saturated')) parts.push(L(`目标条带过曝（饱和像素 ${(((v && v.excludedFrac) || 0) * 100).toFixed(1)}%），数值为截断下限`, `Target band saturated (${(((v && v.excludedFrac) || 0) * 100).toFixed(1)}% clipped pixels); value is a lower bound`));
     if (flags.includes('background_saturated')) parts.push(L('局部背景区含过曝像素，扣背景可能偏低', 'Local background contains saturated pixels; subtraction may underestimate'));
     if (flags.includes('control_saturated')) parts.push(L('对应内参泳道过曝（分母偏小），比值可能偏高', 'Corresponding loading-control lane saturated (clipped denominator); ratio may be overestimated'));
+    if (flags.includes('control_weak')) parts.push(L('对应内参泳道信号极弱（分母不稳），比值波动会变大', 'Corresponding loading-control lane is very weak (unstable denominator); ratio variance increases'));
+    if (flags.includes('total_weak')) parts.push(L('对应总蛋白泳道信号极弱（分母不稳），比值波动会变大', 'Corresponding total-protein lane is very weak (unstable denominator); ratio variance increases'));
     if (flags.includes('total_saturated')) parts.push(L('对应总蛋白泳道过曝，比值可能偏高', 'Corresponding total-protein lane saturated; ratio may be overestimated'));
     if (flags.includes('sum_saturated')) parts.push(L('本行总和含过曝泳道，归一化比例仅供参考', 'Row sum includes saturated lanes; normalised share is approximate'));
     if (flags.some(f => f.endsWith('_saturated'))) {
@@ -803,10 +920,10 @@
 
   function qTable(blocks, flat, fitById) {
     const view = qState.view, multi = App.layoutColumns().length > 1;
-    $('qTableWrap').innerHTML = blocks.map(b => {
+    $('qTableWrap').innerHTML = blocks.map((b, bi) => {
       const lanes = b.lanes.map(j => App.columnData(b.id).lanes[j - 1] || {});
       const head = `<tr><th class="qrowh">${L('蛋白', 'Protein')}</th>`
-        + b.lanes.map((j, i) => `<th title="${esc(lanes[i].name || '')}">${i + 1}</th>`).join('') + `</tr>`;
+        + b.lanes.map((j, i) => `<th title="${esc(lanes[i].name || '')}">${j}</th>`).join('') + `</tr>`;
       const body = b.rows.map(x => {
         const f = fitById.get(x.row.id), rel = qRel(x);
         // a row with no denominator still gets its cells, so switching to "normalised" cannot break the table
@@ -837,11 +954,11 @@
           + `</td>` + cells + `</tr>`;
       }).join('');
       return `<table class="qtable" data-block="${esc(b.id)}">`
-        + (multi ? `<caption>${esc((b.column && (b.column.title || b.column.id)) || b.id)}</caption>` : '')
+        + (multi ? `<caption>${esc(qColLabel(b, bi))}</caption>` : '')
         + `<thead>${head}</thead><tbody>${body}</tbody></table>`;
     }).join('') || `<p class="hint">${L('还没有可定量的行', 'No rows to quantify yet')}</p>`;
-    $('qRawTable').innerHTML = blocks.map(block => `<table class="qtable">`
-      + (multi ? `<caption>${esc(block.column.title || block.id)}</caption>` : '')
+    $('qRawTable').innerHTML = blocks.map((block, bi) => `<table class="qtable">`
+      + (multi ? `<caption>${esc(qColLabel(block, bi))}</caption>` : '')
       + `<thead><tr><th class="qrowh">${L('蛋白', 'Protein')}</th>${block.lanes.map(lane => `<th>${lane}</th>`).join('')}</tr></thead><tbody>`
       + block.rows.map(entry => `<tr><td class="qrowh">${esc(qNm(entry.row))}</td>`
         + entry.d.map((value, idx) => {
@@ -888,7 +1005,7 @@
       const barOp = isSat ? (qState.lane == null || qState.lane === b.lanes[i] ? .42 : .24) : (qState.lane == null || qState.lane === b.lanes[i] ? .9 : .45);
       return `<g data-lane="${b.lanes[i]}">`
         + `<rect data-value="${v ?? ''}"${isSat ? ' data-saturated="1"' : ''} x="${xx.toFixed(1)}" y="${(v == null ? zero : Math.min(vertical(v), zero)).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${tone(i)}" opacity="${barOp}"${barExtra}/>`
-        + `<text x="${(xx + bw / 2).toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="9" fill="${isSat ? '#b45309' : '#9aa2ad'}">${i + 1}${isSat ? '!' : ''}</text></g>`;
+        + `<text x="${(xx + bw / 2).toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="9" fill="${isSat ? '#b45309' : '#9aa2ad'}">${b.lanes[i]}${isSat ? '!' : ''}</text></g>`;
     }).join('');
     const conds = b.settings.sampleUnit === 'independent' && !b.overlapping ? ((showNorm ? x.conditions : x.volumeConditions) || []).filter(c => c.n || c.saturatedExcluded) : [];
     const stats = conds.length ? `<table class="qstat"><thead><tr><th>${L('条件', 'Condition')}</th><th>n</th><th>${L('均值', 'Mean')}</th><th>SD</th><th>CV</th></tr></thead><tbody>`
@@ -913,16 +1030,16 @@
       const isWeak = !isSat && (showNorm ? !!(x.laneWeak && x.laneWeak[idx]) : !!(x.rawWeak && x.rawWeak[idx]));
       if (!isSat && !isWeak) return '';
       const tip = qLaneWarnTip(x, idx, !showNorm, b.settings.includeSaturatedInStats);
-      return `<p class="qd-line ${isSat ? 'qd-sat' : 'qd-weak'}">${isSat ? '⚠ ' : '· '}${L(`第 ${idx + 1} 道`, `Lane ${idx + 1}`)}${L('：', ': ')}${esc(tip)}</p>`;
+      return `<p class="qd-line ${isSat ? 'qd-sat' : 'qd-weak'}">${isSat ? '⚠ ' : '· '}${L(`第 ${laneNum} 道`, `Lane ${laneNum}`)}${L('：', ': ')}${esc(tip)}</p>`;
     }).join('');
     host.innerHTML = `<div class="qd-h"><b>${esc(qNm(x.row))}</b><span class="qd-sub">${esc(x.blot ? App.blotName(x.blot) : '')}${x.rec ? ' · ' + esc(App.expoLabel(x.rec)) : ''}</span></div>`
-      + `<p class="qd-sub">${showNorm ? esc(`${qName(x.row)} / ${qDenomLabel(b, x)}`) + (x.reference ? ' · ' + esc(L('相对对照组均值：', 'relative to reference-group mean: ') + (x.reference.group || L('无效对照组', 'invalid reference'))) : '') : L('原始信号（已扣背景）', 'Raw signal (background-subtracted)')}</p>`
+      + `<p class="qd-sub">${showNorm ? esc(`${qName(x.row)} / ${qDenomLabel(b, x, true)}`) + (x.reference ? ' · ' + esc(L('相对对照组均值：', 'relative to reference-group mean: ') + (x.reference.group || L('无效对照组', 'invalid reference'))) : '') : L('原始信号（已扣背景）', 'Raw signal (background-subtracted)')}</p>`
       + (x.isControl ? `<p class="hint">${L('统一内参：这里显示实际分母，不是除以自身后的 1。', 'Figure loading control: these are the actual denominators, not self-normalised ones.')}</p>` : '')
       + `<p class="hint">${x.roi.mode === 'fixed' ? L('固定定量框', 'Fixed quantification ROI') + ` · ${x.roi.width} × ${x.roi.height} px` : L('高级：自适应峰宽', 'Advanced: adaptive peak width')}${x.roi.reviewed ? L(' · 已确认当前来源', ' · current source reviewed') : L(' · 初始建议或来源已变，请核对', ' · suggested or source changed; review required')}</p><button class="btn sm" id="qEditRoi">${L('调整定量框…', 'Adjust quantification ROIs…')}</button>`
       + `<svg class="qchart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(L('各道数值', 'Values by lane'))}"><line class="qzero" x1="${pL}" x2="${W - pL}" y1="${zero.toFixed(1)}" y2="${zero.toFixed(1)}" stroke="#d4d9df"/>${bars}</svg>`
       + stats + lin + laneNotes
       + mine.map(t => `<p class="qd-line" style="color:var(--warn)">⚠ ${esc(t)}</p>`).join('')
-      + (showNorm ? x.exclusions.map((reason, index) => reason ? `<p class="qd-line">${L('第', 'Lane ')}${b.lanes[index]}${L('道：', ': ')}${esc(qExclusion(reason))}</p>` : '').join('') : '');
+      + (showNorm ? x.exclusions.map((reason, index) => reason ? `<p class="qd-line">${L(`第 ${b.lanes[index]} 道：`, `Lane ${b.lanes[index]}: `)}${esc(qExclusion(reason))}</p>` : '').join('') : '');
     $('qEditRoi').onclick = event => G.WBQuantROI.open(x.row.id, qRender, event.currentTarget);
   }
 
@@ -932,6 +1049,20 @@
     $('btnSVG').textContent = chart ? L('定量图 SVG（矢量）', 'Plot SVG (vector)') : L('SVG（矢量，可在 AI 中编辑）', 'SVG (vector, editable in Illustrator)');
   }
 
+  function qPlotChoice(blocks) {
+    const rows = [];
+    blocks.forEach(b => b.rows.forEach(x => rows.push(x)));
+    const targets = rows.filter(x => x.target);
+    if (!targets.length) return { blocks, error: 'targets', row: null, all: false };
+    if (qState.scope === 'selected') return { blocks, error: null, row: qState.row, all: true };
+    const current = rows.find(x => x.row.id === qState.row);
+    if (!current || !current.target) return { blocks, error: current && current.isControl ? 'control' : 'targets', row: null, all: false };
+    return { blocks, error: null, row: qState.row, all: false };
+  }
+  const qPlotMessage = why => why === 'control'
+    ? L('当前选中的是内参行，内参只作分母，不单独出图；请选择一个目标蛋白，或把预览范围改为「全部勾选蛋白」。', 'The selected row is the loading control, which is used as the denominator and not plotted on its own. Choose a target protein or set the plot scope to "All checked proteins".')
+    : L('请先勾选要出图的目标蛋白', 'Check the target proteins to plot first');
+
   function qChart() {
     if (!qSnap) return;
     const chart = qState.preview === 'chart';
@@ -940,14 +1071,18 @@
     $('qChartBox').classList.toggle('hidden', !chart);
     $('qPreviewSeg').querySelectorAll('button').forEach(button => button.classList.toggle('on', button.dataset.preview === qState.preview));
     if (!chart) return;
-    const result = G.WBQuantPlot.render(qSnap.blocks, { row: qState.row, all: qState.scope === 'selected', scale: qState.view,
-      highlight: { row: qState.row, lane: qState.lane } });
-    $('qChartBox').innerHTML = result.panels.length ? result.svg : `<p class="hint">${L('请先勾选要出图的目标蛋白', 'Check the target proteins to plot first')}</p>`;
+    const choice = qPlotChoice(qSnap.blocks);
+    if (choice.error) { $('qChartBox').innerHTML = `<p class="hint">${esc(qPlotMessage(choice.error))}</p>`; return; }
+    const result = G.WBQuantPlot.render(choice.blocks, { row: choice.row, all: choice.all, scale: qState.view,
+      highlight: { row: qState.row, lane: qState.lane }, translate: (zh, en) => L(zh, en) });
+    $('qChartBox').innerHTML = result.panels.length ? result.svg : `<p class="hint">${esc(qPlotMessage('targets'))}</p>`;
   }
 
   async function qExportPlot(format) {
-    const blocks = App.quantData();
-    const result = G.WBQuantPlot.render(blocks, { row: qState.row, all: qState.scope === 'selected', scale: qState.view });
+    const blocks = App.quantData(), choice = qPlotChoice(blocks);
+    if (choice.error) { toast(qPlotMessage(choice.error)); return; }
+    // Export matches the current preview (WYSIWYG in the active interface language).
+    const result = G.WBQuantPlot.render(blocks, { row: choice.row, all: choice.all, scale: qState.view, translate: (zh, en) => L(zh, en) });
     if (!result.panels.length || result.panels.every(panel => panel.result.buckets.every(bucket => !bucket.points.length))) {
       toast(L('没有可出图的有效值，请检查目标、内参与对照组', 'No valid values to plot; check targets, loading controls and reference groups')); return;
     }
@@ -1049,7 +1184,7 @@
     const blocks = App.quantData(), view = qState.view, lines = [];
     let satCells = 0, weakCells = 0;
     blocks.forEach(b => {
-      const names = b.lanes.map((j, i) => (App.columnData(b.id).lanes[j - 1] || {}).name || `lane ${i + 1}`);
+      const names = b.lanes.map(j => (App.columnData(b.id).lanes[j - 1] || {}).name || `lane ${j}`);
       lines.push([L('蛋白', 'Protein'), ...names].join('\t'));
       b.rows.forEach(x => {
         const rel = qRel(x), isNorm = view === 'norm' && !x.isControl;
@@ -1167,7 +1302,11 @@
     try { await navigator.clipboard.writeText(t); toast(L('方法段落已复制（英文）', 'Methods paragraph copied (English)')); }
     catch (e) { prompt(L('复制下面的方法段落：', 'Copy the methods paragraph below:'), t); }
   };
-  if (G.I18N && G.I18N.onChange) G.I18N.onChange(() => { if (inQuant()) qRender(); });
+  if (G.I18N && G.I18N.onChange) G.I18N.onChange(() => {
+    if (inQuant()) qRender();
+    if (pfSession) renderPreflightSession();
+    if (!$('markerModelDlg').classList.contains('hidden') && modelTarget) renderLadderChooser(true);
+  });
 
   /* ---------- 1 membranes & pictures ---------- */
   function thumbCanvas(rec) {
@@ -1346,51 +1485,179 @@
     if (lc && rc) {
       const m = dl || (lc + 1);
       return L(
-        `将按第 ${m} 道 Marker${spanZh}拆成左 ${lc} 道、右 ${rc} 道，并自动排成左右两列并列成图（也可在中间膜图上直接拖动橙色 M 分隔线）。`,
+        `将按第 ${m} 道 Marker${spanZh} 拆成左 ${lc} 道、右 ${rc} 道，并自动排成左右两列并列成图（也可在中间膜图上直接拖动橙色 M 分隔线）。`,
         `Splits the strip at Marker lane ${m}${spanEn} into ${lc} left and ${rc} right lanes, arranged side by side in two figure columns (or drag the amber M divider line on the strip).`
       );
     }
     if (lc && !rc) {
       const m = dl || (lc + 1);
       return L(
-        `将按第 ${m} 道 Marker${spanZh}拆成左侧 ${lc} 道、右侧自动计数，并自动排成左右两列并列成图（可在膜图上拖动橙色 M 分隔线微调）。`,
+        `将按第 ${m} 道 Marker${spanZh} 拆成左侧 ${lc} 道、右侧自动计数，并自动排成左右两列并列成图（可在膜图上拖动橙色 M 分隔线微调）。`,
         `Splits the strip at Marker lane ${m}${spanEn} into ${lc} left lanes and auto-counted right lanes, arranged in two side-by-side columns (drag the amber M divider on the strip to adjust).`
       );
     }
     if (!lc && rc) {
       const mText = dl ? L(`第 ${dl} 道 `, `lane ${dl} `) : '';
       return L(
-        `将按中间 ${mText}Marker${spanZh}拆成左侧自动计数、右侧 ${rc} 道，并自动排成左右两列并列成图（可在膜图上拖动橙色 M 分隔线微调）。`,
-        `Splits the strip at the middle Marker ${mText}${spanEn}into auto-counted left lanes and ${rc} right lanes, arranged in two side-by-side columns (drag the amber M divider on the strip to adjust).`
+        `将按中间 ${mText}Marker${spanZh} 拆成左侧自动计数、右侧 ${rc} 道，并自动排成左右两列并列成图（可在膜图上拖动橙色 M 分隔线微调）。`,
+        `Splits the strip at the middle Marker ${mText}${spanEn} into auto-counted left lanes and ${rc} right lanes, arranged in two side-by-side columns (drag the amber M divider on the strip to adjust).`
       );
     }
     const mNote = dl ? L(`（当前约第 ${dl} 道）`, ` (currently around lane ${dl})`) : '';
     return L(
-      `将在中间 Marker${mNote}${spanZh}处拆开左右两半，两侧各自识别泳道数并自动排成左右两列（可在中间膜图上直接拖动橙色 M 分隔线对准）。`,
+      `将在中间 Marker${mNote}${spanZh} 处拆开左右两半，两侧各自识别泳道数并自动排成左右两列（可在中间膜图上直接拖动橙色 M 分隔线对准）。`,
       `Splits the strip at the middle Marker${mNote}${spanEn}, detects left and right lane counts independently, and arranges them in two side-by-side columns (drag the amber M divider on the strip to align).`
     );
   }
+  const blurStep2LaneInput = () => {
+    const ae = document.activeElement;
+    if (ae && (ae.id === 'leftLanesBefore' || ae.id === 'rightLanesBefore' || ae.id === 'dividerLane' || ae.matches?.('#multiSegmentBox [data-seg-lanes]'))) {
+      ae.blur();
+    }
+  };
+  const step2SplitCtx = () => {
+    const b = S() && App.blot(App.viewBlot);
+    if (!b) return null;
+    const activePc = App.activeStep2Piece(b);
+    if (!activePc) return null;
+    return { b, activePc, isLiveNew: !App.piece(b, activePc.id), sp: App.effectivePieceSplit(b, activePc) };
+  };
+  const finishStep2Split = isLiveNew => {
+    if (isLiveNew) { G.View?.markPiecesChanged?.(); G.UI?.piecesChanged?.(); syncPieceSplitInputs(); G.View.draw(); }
+    else App.commit();
+  };
+  const pieceSplitBarEl = $('pieceSplitBar'), multiSegmentBoxEl = $('multiSegmentBox');
+  if (pieceSplitBarEl) {
+    // Keep any focused lane-count input from firing blur->commit->redraw between mousedown and click on bar buttons.
+    pieceSplitBarEl.addEventListener('mousedown', e => {
+      if (e.button === 0 && e.target.closest('button')) e.preventDefault();
+    });
+    pieceSplitBarEl.addEventListener('click', e => {
+      const btn = e.target.closest('button'); if (!btn || !S()) return;
+      blurStep2LaneInput();
+      const ctx = step2SplitCtx(); if (!ctx) return;
+      const { b, activePc, isLiveNew, sp } = ctx;
+      if (btn.dataset.selPiece) {
+        App.selPiece = btn.dataset.selPiece;
+        G.View?.selectPiece?.(App.selPiece);
+        syncPieceSplitInputs();
+        return;
+      }
+      if (btn.id === 'btnAutoDetectDividers') {
+        const res = App.autoDetectBlotSplits(b);
+        syncPieceSplitInputs(); G.View.draw();
+        App.commit();
+        if (res.keptManual) {
+          toast(L(`未在参考图内部检测到新的分隔 Marker，已保留当前手动分隔设置（${res.splitStrips} 条膜仍按你的分隔显示）`,
+            `No new internal divider Marker found in the reference image; your current manual divider settings are kept (${res.splitStrips} strip${res.splitStrips === 1 ? '' : 's'} still split as you set)`), 4200);
+        } else if (res.splitStrips > 0) {
+          toast(L(`已自动识别 ${res.splitStrips} 条膜的中间 Marker 分隔（排为 ${res.totalCols} 列，Ctrl+Z 可撤销）`,
+            `Auto-detected internal Marker dividers on ${res.splitStrips} strip${res.splitStrips === 1 ? '' : 's'} (${res.totalCols} columns; Ctrl+Z to undo)`), 3400);
+        } else {
+          const splitMode = App.blotSplitActive(b);
+          toast(splitMode
+            ? L('未在参考图内部检测到分隔用预染 Marker（边缘 Marker 不作分隔）；如需分隔可点「＋ 标 M 分隔」手动放置',
+                'No internal divider Marker detected in the reference image (edge Markers are not split); click "+ Add M divider" to place one manually')
+            : L('未在参考图内部检测到分隔用预染 Marker（边缘 Marker 不作分隔）；如需手动分隔，请先切换到「含中间 Marker 分隔」再点「＋ 标 M 分隔」',
+                'No internal divider Marker detected in the reference image (edge Markers are not split); to place one manually, switch to "Internal Marker splits & columns" first and click "+ Add M divider"'), 4600);
+        }
+        return;
+      }
+      if (btn.id === 'btnAddPieceDivider') {
+        App.addPieceDivider(b, activePc);
+        syncPieceSplitInputs(); G.View.draw(); finishStep2Split(isLiveNew);
+        return;
+      }
+      if (btn.id === 'btnClearPieceDivider') {
+        App.setPieceSplit(b, activePc, { dividers: [], segments: [{ col: sp.segments[0]?.col || 1, lanes: null }] });
+        syncPieceSplitInputs(); G.View.draw(); finishStep2Split(isLiveNew);
+        return;
+      }
+      if (btn.id === 'btnSyncPieceDividers') {
+        const n = App.syncPieceSplitToAligned(b, activePc);
+        syncPieceSplitInputs(); G.View.draw(); App.commit();
+        toast(n ? L(`已按原图横向位置同步到其余 ${n} 条对齐膜条（Ctrl+Z 可撤销）`, `Synced by image X position to ${n} aligned strip${n === 1 ? '' : 's'} (Ctrl+Z to undo)`)
+          : L('本组没有其他横向重叠的膜条需要同步', 'No other horizontally overlapping strips in this group'));
+        return;
+      }
+      if (btn.id === 'btnAutoSideBySide') {
+        const n = App.autoAssignSideBySidePieces(b);
+        if (G.View?.piecesLive?.()?.some(p => !App.piece(b, p.id))) G.View?.markPiecesChanged?.();
+        syncPieceSplitInputs(); G.View.draw(); App.commit();
+        if (n) toast(L('已按左右位置将并排短膜分配到独立排版列（Ctrl+Z 可撤销）', 'Assigned side-by-side strips to separate figure columns (Ctrl+Z to undo)'));
+      }
+    });
+    pieceSplitBarEl.addEventListener('change', e => {
+      if (e.target.id !== 'pieceTargetColumn' || !S()) return;
+      const ctx = step2SplitCtx(); if (!ctx) return;
+      const { b, activePc, isLiveNew, sp } = ctx;
+      App.setPieceSplit(b, activePc, { dividers: [], segments: [{ col: +e.target.value || 1, lanes: sp.segments[0]?.lanes || null }] });
+      syncPieceSplitInputs(); G.View.draw(); finishStep2Split(isLiveNew);
+    });
+  }
+  if (multiSegmentBoxEl) {
+    multiSegmentBoxEl.addEventListener('mousedown', e => {
+      if (e.button === 0 && e.target.closest('button')) e.preventDefault();
+    });
+    multiSegmentBoxEl.addEventListener('click', e => {
+      const btn = e.target.closest('[data-div-del]'); if (!btn || !S()) return;
+      blurStep2LaneInput();
+      const ctx = step2SplitCtx(); if (!ctx) return;
+      App.removePieceDivider(ctx.b, ctx.activePc, btn.dataset.divDel);
+      syncPieceSplitInputs(); G.View.draw(); finishStep2Split(ctx.isLiveNew);
+    });
+    multiSegmentBoxEl.addEventListener('input', e => {
+      const inp = e.target.closest('[data-seg-lanes]'); if (!inp || !S()) return;
+      const ctx = step2SplitCtx(); if (!ctx) return;
+      const idx = +inp.dataset.segLanes, cur = ctx.sp;
+      const nextSegs = JSON.parse(JSON.stringify(cur.segments));
+      if (nextSegs[idx]) nextSegs[idx].lanes = inp.value ? Math.max(1, Math.min(60, Math.round(+inp.value) || 1)) : null;
+      App.setPieceSplit(ctx.b, ctx.activePc, { dividers: cur.dividers, segments: nextSegs });
+      if ($('dividerPreviewHint')) $('dividerPreviewHint').textContent = dividerSummaryText(ctx.b);
+      G.View.draw();
+    });
+    multiSegmentBoxEl.addEventListener('change', e => {
+      if (!S()) return;
+      const ctx = step2SplitCtx(); if (!ctx) return;
+      const { b, activePc, isLiveNew, sp: cur } = ctx;
+      if (e.target.id === 'singleDividerSpan') {
+        if (!cur.dividers[0]) return;
+        const nextDivs = JSON.parse(JSON.stringify(cur.dividers));
+        nextDivs[0].spanLanes = +e.target.value || 1;
+        nextDivs[0].widthFrac = null;
+        App.setPieceSplit(b, activePc, { dividers: nextDivs, segments: cur.segments });
+        syncPieceSplitInputs(); G.View.draw(); finishStep2Split(isLiveNew);
+      } else if (e.target.matches('[data-seg-col]')) {
+        const idx = +e.target.dataset.segCol;
+        const nextSegs = JSON.parse(JSON.stringify(cur.segments));
+        if (nextSegs[idx]) nextSegs[idx].col = +e.target.value || 1;
+        App.setPieceSplit(b, activePc, { dividers: cur.dividers, segments: nextSegs });
+        syncPieceSplitInputs(); G.View.draw(); finishStep2Split(isLiveNew);
+      } else if (e.target.matches('[data-div-span]')) {
+        const idx = +e.target.dataset.divSpan;
+        const nextDivs = JSON.parse(JSON.stringify(cur.dividers));
+        if (nextDivs[idx]) { nextDivs[idx].spanLanes = +e.target.value || 1; nextDivs[idx].widthFrac = null; }
+        App.setPieceSplit(b, activePc, { dividers: nextDivs, segments: cur.segments });
+        syncPieceSplitInputs(); G.View.draw(); finishStep2Split(isLiveNew);
+      } else if (e.target.matches('[data-seg-lanes]')) {
+        finishStep2Split(isLiveNew);
+      }
+    });
+  }
   function renderPieceSplitBar(b) {
-    const bar = $('pieceSplitBar'), multiBox = $('multiSegmentBox'), singleGrid = $('singleSplitGrid');
+    const bar = pieceSplitBarEl, multiBox = multiSegmentBoxEl, singleGrid = $('singleSplitGrid');
     if (!bar) return;
     const pcs = App.step2Pieces ? App.step2Pieces(b) : ((b && b.pieces) || []);
     if (!b || !pcs.length) {
-      bar.innerHTML = '';
-      if (multiBox) multiBox.innerHTML = '';
+      if (bar._lastHtml !== '') { bar.innerHTML = ''; bar._lastHtml = ''; }
+      if (multiBox && multiBox._lastKey !== '') { multiBox.innerHTML = ''; multiBox._lastKey = ''; }
       return;
     }
     const activePc = App.activeStep2Piece(b);
-    const isLiveNew = !!(activePc && !App.piece(b, activePc.id));
-    const step2Done = fn => e => {
-      if (!S()) return;
-      if (fn) fn(e);
-      if (isLiveNew) { G.View?.markPiecesChanged?.(); G.UI?.piecesChanged?.(); syncPieceSplitInputs(); G.View.draw(); }
-      else App.commit();
-    };
     const sp = App.effectivePieceSplit(b, activePc);
     const maxColChoice = Math.max(4, sp.segments.length + 1, App.layoutColumns().length + 1, ...pcs.flatMap(p => App.effectivePieceSplit(b, p).segments.map(s => s.col || 1)));
     const colOpts = sel => Array.from({ length: Math.min(8, maxColChoice) }, (_, i) => i + 1)
-      .map(c => `<option value="${c}"${c === sel ? ' selected' : ''}>${L(`第 ${c} 列`, `Column ${c}`)}</option>`).join('');
+      .map(c => `<option value="${c}"${c === sel ? ' selected' : ''}>${L(`列 ${c}`, `Col ${c}`)}</option>`).join('');
     const hasSideBySide = App.hasSideBySidePieces(b);
 
     let barHtml = '';
@@ -1416,124 +1683,62 @@
         + (hasSideBySide ? `<button type="button" class="btn sm ghost" id="btnAutoSideBySide">${L('并排短膜分列', 'Split side-by-side')}</button>` : '')
         + `</div>`;
     }
-    bar.innerHTML = barHtml;
-
-    const autoDetBtn = $('btnAutoDetectDividers');
-    if (autoDetBtn) autoDetBtn.onclick = done(() => {
-      const res = App.autoDetectBlotSplits(b);
-      syncPieceSplitInputs(); G.View.draw();
-      if (res.splitStrips > 0) {
-        toast(L(`已自动识别 ${res.splitStrips} 条膜的中间 Marker 分隔（排为 ${res.totalCols} 列，Ctrl+Z 可撤销）`,
-          `Auto-detected internal Marker dividers on ${res.splitStrips} strip${res.splitStrips === 1 ? '' : 's'} (${res.totalCols} columns; Ctrl+Z to undo)`), 3400);
-      } else {
-        toast(L('未在参考图内部检测到分隔用预染 Marker（边缘 Marker 不作分隔）；如需分隔可点「＋ 在此膜条标分隔 Marker」手动放置',
-          'No internal divider Marker detected in the reference image (edge Markers are not split); click "+ Add Marker divider on strip" to place one manually'), 4200);
-      }
-    });
-
-    bar.querySelectorAll('[data-sel-piece]').forEach(btn => btn.onclick = () => {
-      App.selPiece = btn.dataset.selPiece;
-      G.View?.selectPiece?.(App.selPiece);
-      syncPieceSplitInputs();
-    });
-    const colSel = $('pieceTargetColumn');
-    if (colSel) colSel.onchange = step2Done(e => {
-      App.setPieceSplit(b, activePc, { dividers: [], segments: [{ col: +e.target.value || 1, lanes: sp.segments[0]?.lanes || null }] });
-      syncPieceSplitInputs(); G.View.draw();
-    });
-    const addBtn = $('btnAddPieceDivider');
-    if (addBtn) addBtn.onclick = step2Done(() => {
-      App.addPieceDivider(b, activePc);
-      syncPieceSplitInputs(); G.View.draw();
-    });
-    const clrBtn = $('btnClearPieceDivider');
-    if (clrBtn) clrBtn.onclick = step2Done(() => {
-      App.setPieceSplit(b, activePc, { dividers: [], segments: [{ col: sp.segments[0]?.col || 1, lanes: null }] });
-      syncPieceSplitInputs(); G.View.draw();
-    });
-    const syncBtn = $('btnSyncPieceDividers');
-    if (syncBtn) syncBtn.onclick = done(() => {
-      const n = App.syncPieceSplitToAligned(b, activePc);
-      syncPieceSplitInputs(); G.View.draw();
-      toast(n ? L(`已按原图横向位置同步到其余 ${n} 条对齐膜条（Ctrl+Z 可撤销）`, `Synced by image X position to ${n} aligned strip${n === 1 ? '' : 's'} (Ctrl+Z to undo)`)
-        : L('本组没有其他横向重叠的膜条需要同步', 'No other horizontally overlapping strips in this group'));
-    });
-    const sbsBtn = $('btnAutoSideBySide');
-    if (sbsBtn) sbsBtn.onclick = done(() => {
-      const n = App.autoAssignSideBySidePieces(b);
-      if (G.View?.piecesLive?.()?.some(p => !App.piece(b, p.id))) G.View?.markPiecesChanged?.();
-      syncPieceSplitInputs(); G.View.draw();
-      if (n) toast(L('已按左右位置将并排短膜分配到独立排版列（Ctrl+Z 可撤销）', 'Assigned side-by-side strips to separate figure columns (Ctrl+Z to undo)'));
-    });
+    if (bar._lastHtml !== barHtml) {
+      bar.innerHTML = barHtml;
+      bar._lastHtml = barHtml;
+    } else {
+      const colSel = $('pieceTargetColumn');
+      if (colSel && document.activeElement !== colSel) colSel.value = String(sp.segments[0]?.col || 1);
+    }
 
     if (!multiBox) return;
     if (singleGrid) singleGrid.classList.toggle('hidden', sp.dividers.length !== 1);
     if (sp.dividers.length === 0) {
-      multiBox.innerHTML = '';
+      if (multiBox._lastKey !== '') { multiBox.innerHTML = ''; multiBox._lastKey = ''; }
       return;
     }
-    if (sp.dividers.length === 1) {
-      const d0 = sp.dividers[0], s0 = sp.segments[0], s1 = sp.segments[1];
-      multiBox.innerHTML = `<div class="split-route-grid">`
-        + `<label><span>${L('左半归入', 'Left →')}</span><select data-seg-col="0">${colOpts(s0?.col || 1)}</select></label>`
-        + `<label><span>${L('M 占几道', 'M width')}</span><select id="singleDividerSpan">${[1, 2, 3, 4].map(n => `<option value="${n}"${n === (d0.spanLanes || 1) ? ' selected' : ''}>${L(`${n} 道`, `${n} lane${n > 1 ? 's' : ''}`)}</option>`).join('')}</select></label>`
-        + `<label><span>${L('右半归入', 'Right →')}</span><select data-seg-col="1">${colOpts(s1?.col || 2)}</select></label>`
-        + `</div>`;
-    } else {
-      const rowsHtml = [];
-      for (let i = 0; i < sp.segments.length; i++) {
-        const seg = sp.segments[i];
-        rowsHtml.push(`<div class="ms-row ms-seg"><b>${L(`第 ${i + 1} 段`, `Seg ${i + 1}`)}</b>`
-          + `<label class="ms-cell"><span>${L('道数', 'Lanes')}</span><input type="number" class="num" min="1" max="60" step="1" data-seg-lanes="${i}" value="${seg.lanes || ''}" placeholder="${esc(L('自动', 'Auto'))}"></label>`
-          + `<label class="ms-cell"><span>${L('归入', 'To')}</span><select data-seg-col="${i}">${colOpts(seg.col || (i + 1))}</select></label></div>`);
-        if (i < sp.dividers.length) {
-          const d = sp.dividers[i];
-          rowsHtml.push(`<div class="ms-row ms-div"><span class="ms-div-tag">M${i + 1}</span>`
-            + `<label class="ms-div-span"><span>${L('跳过', 'Skip')}</span><select data-div-span="${i}">${[1, 2, 3, 4].map(n => `<option value="${n}"${n === (d.spanLanes || 1) ? ' selected' : ''}>${L(`${n} 道`, `${n} lane${n > 1 ? 's' : ''}`)}</option>`).join('')}</select></label>`
-            + `<button type="button" class="x" data-div-del="${esc(d.id)}" title="${esc(L('删除此分隔', 'Remove divider'))}" aria-label="${esc(L('删除此分隔', 'Remove divider'))}">×</button></div>`);
+    const multiKey = [G.I18N?.lang || 'zh', sp.dividers.length, Math.min(8, maxColChoice), ...sp.dividers.map(d => d.id)].join('|');
+    if (multiBox._lastKey !== multiKey) {
+      if (sp.dividers.length === 1) {
+        const d0 = sp.dividers[0], s0 = sp.segments[0], s1 = sp.segments[1];
+        multiBox.innerHTML = `<div class="split-route-grid">`
+          + `<label><span>${L('左半归入', 'Left →')}</span><select data-seg-col="0">${colOpts(s0?.col || 1)}</select></label>`
+          + `<label><span>${L('M 占几道', 'M width')}</span><select id="singleDividerSpan">${[1, 2, 3, 4].map(n => `<option value="${n}"${n === (d0.spanLanes || 1) ? ' selected' : ''}>${L(`${n} 道`, `${n} lane${n > 1 ? 's' : ''}`)}</option>`).join('')}</select></label>`
+          + `<label><span>${L('右半归入', 'Right →')}</span><select data-seg-col="1">${colOpts(s1?.col || 2)}</select></label>`
+          + `</div>`;
+      } else {
+        const rowsHtml = [];
+        for (let i = 0; i < sp.segments.length; i++) {
+          const seg = sp.segments[i];
+          rowsHtml.push(`<div class="ms-row ms-seg"><b>${L(`第 ${i + 1} 段`, `Seg ${i + 1}`)}</b>`
+            + `<label class="ms-cell"><span>${L('道数', 'Lanes')}</span><input type="number" class="num" min="1" max="60" step="1" data-seg-lanes="${i}" value="${seg.lanes || ''}" placeholder="${esc(L('自动', 'Auto'))}"></label>`
+            + `<label class="ms-cell"><span>${L('归入', 'To')}</span><select data-seg-col="${i}">${colOpts(seg.col || (i + 1))}</select></label></div>`);
+          if (i < sp.dividers.length) {
+            const d = sp.dividers[i];
+            rowsHtml.push(`<div class="ms-row ms-div"><span class="ms-div-tag">M${i + 1}</span>`
+              + `<label class="ms-div-span"><span>${L('跳过', 'Skip')}</span><select data-div-span="${i}">${[1, 2, 3, 4].map(n => `<option value="${n}"${n === (d.spanLanes || 1) ? ' selected' : ''}>${L(`${n} 道`, `${n} lane${n > 1 ? 's' : ''}`)}</option>`).join('')}</select></label>`
+              + `<button type="button" class="x" data-div-del="${esc(d.id)}" title="${esc(L('删除此分隔', 'Remove divider'))}" aria-label="${esc(L('删除此分隔', 'Remove divider'))}">×</button></div>`);
+          }
         }
+        multiBox.innerHTML = rowsHtml.join('');
       }
-      multiBox.innerHTML = rowsHtml.join('');
-    }
-    const singleSpan = $('singleDividerSpan');
-    if (singleSpan) singleSpan.onchange = step2Done(e => {
-      const cur = App.effectivePieceSplit(b, activePc);
-      if (!cur.dividers[0]) return;
-      const nextDivs = JSON.parse(JSON.stringify(cur.dividers));
-      nextDivs[0].spanLanes = +e.target.value || 1;
-      nextDivs[0].widthFrac = null;
-      App.setPieceSplit(b, activePc, { dividers: nextDivs, segments: cur.segments });
-      syncPieceSplitInputs(); G.View.draw();
-    });
-    multiBox.querySelectorAll('[data-seg-col]').forEach(sel => sel.onchange = step2Done(e => {
-      const idx = +sel.dataset.segCol, cur = App.effectivePieceSplit(b, activePc);
-      const nextSegs = JSON.parse(JSON.stringify(cur.segments));
-      if (nextSegs[idx]) nextSegs[idx].col = +e.target.value || 1;
-      App.setPieceSplit(b, activePc, { dividers: cur.dividers, segments: nextSegs });
-      syncPieceSplitInputs(); G.View.draw();
-    }));
-    multiBox.querySelectorAll('[data-seg-lanes]').forEach(inp => {
-      inp.addEventListener('input', e => {
-        const idx = +inp.dataset.segLanes, cur = App.effectivePieceSplit(b, activePc);
-        const nextSegs = JSON.parse(JSON.stringify(cur.segments));
-        if (nextSegs[idx]) nextSegs[idx].lanes = e.target.value ? Math.max(1, Math.min(60, Math.round(+e.target.value) || 1)) : null;
-        App.setPieceSplit(b, activePc, { dividers: cur.dividers, segments: nextSegs });
-        if ($('dividerPreviewHint')) $('dividerPreviewHint').textContent = dividerSummaryText(b);
-        G.View.draw();
+      multiBox._lastKey = multiKey;
+    } else {
+      const singleSpan = $('singleDividerSpan');
+      if (singleSpan && sp.dividers[0] && document.activeElement !== singleSpan) singleSpan.value = String(sp.dividers[0].spanLanes || 1);
+      multiBox.querySelectorAll('[data-seg-col]').forEach(sel => {
+        const seg = sp.segments[+sel.dataset.segCol];
+        if (seg && document.activeElement !== sel) sel.value = String(seg.col || (+sel.dataset.segCol + 1));
       });
-      inp.addEventListener('change', step2Done());
-    });
-    multiBox.querySelectorAll('[data-div-span]').forEach(sel => sel.onchange = step2Done(e => {
-      const idx = +sel.dataset.divSpan, cur = App.effectivePieceSplit(b, activePc);
-      const nextDivs = JSON.parse(JSON.stringify(cur.dividers));
-      if (nextDivs[idx]) { nextDivs[idx].spanLanes = +e.target.value || 1; nextDivs[idx].widthFrac = null; }
-      App.setPieceSplit(b, activePc, { dividers: nextDivs, segments: cur.segments });
-      syncPieceSplitInputs(); G.View.draw();
-    }));
-    multiBox.querySelectorAll('[data-div-del]').forEach(btn => btn.onclick = step2Done(() => {
-      App.removePieceDivider(b, activePc, btn.dataset.divDel);
-      syncPieceSplitInputs(); G.View.draw();
-    }));
+      multiBox.querySelectorAll('[data-seg-lanes]').forEach(inp => {
+        const seg = sp.segments[+inp.dataset.segLanes];
+        if (seg && document.activeElement !== inp) inp.value = seg.lanes || '';
+      });
+      multiBox.querySelectorAll('[data-div-span]').forEach(sel => {
+        const d = sp.dividers[+sel.dataset.divSpan];
+        if (d && document.activeElement !== sel) sel.value = String(d.spanLanes || 1);
+      });
+    }
   }
   function syncPieceSplitInputs() {
     const b = S() && App.blot(App.viewBlot);
@@ -1573,14 +1778,16 @@
   $('leftLanesBefore').addEventListener('input', e => {
     const b = S() && App.blot(App.viewBlot); if (!b) return;
     const v = e.target.value ? Math.max(1, Math.min(60, Math.round(+e.target.value) || 1)) : null;
-    App.setBlotSplit(b, { mode: 'split', leftLaneCount: v, dividerLane: v ? v + 1 : b.dividerLane, dividerFrac: null });
+    // Lane counts refine the assignment; a divider the user positioned (dragged, pinned) stays where it is
+    // unless that position leaves no room for a lane at all (then the typed counts place the divider).
+    App.setBlotSplit(b, { mode: 'split', leftLaneCount: v });
     syncPieceSplitInputs(); G.View.draw();
   });
   $('leftLanesBefore').addEventListener('change', step2FieldCommit);
   $('rightLanesBefore').addEventListener('input', e => {
     const b = S() && App.blot(App.viewBlot); if (!b) return;
     const v = e.target.value ? Math.max(1, Math.min(60, Math.round(+e.target.value) || 1)) : null;
-    App.setBlotSplit(b, { mode: 'split', rightLaneCount: v, dividerFrac: null });
+    App.setBlotSplit(b, { mode: 'split', rightLaneCount: v });
     syncPieceSplitInputs(); G.View.draw();
   });
   $('rightLanesBefore').addEventListener('change', step2FieldCommit);
@@ -1624,7 +1831,15 @@
 
   /* ---------- popover ---------- */
   const pop = $('popover');
-  let popOpen = false, popCancel = null, popAccept = null, popPos = null, popDrag = null;
+  let popOpen = false, popCancel = null, popAccept = null, popPos = null, popDrag = null, popOpener = null;
+  pop.tabIndex = -1;
+  const popFocusables = () => Array.from(pop.querySelectorAll('button,input:not([type=hidden]),select,textarea,a[href],[tabindex]')).filter(el => !el.disabled && el.tabIndex >= 0 && el.offsetParent !== null);
+  function focusPop() {
+    if (!popOpen || pop.contains(document.activeElement)) return;
+    const list = popFocusables();
+    const first = list.find(el => !el.classList.contains('pop-grip-head') && !el.classList.contains('pop-head-close'));
+    (first || list[0] || pop).focus({ preventScroll: true });
+  }
   function endPopDrag() {
     if (!popDrag) return;
     const d = popDrag; popDrag = null;
@@ -1636,6 +1851,8 @@
     if (!h || h.classList.contains('pop-grip-head')) return;
     h.classList.add('pop-grip-head');
     h.setAttribute('tabindex', '0');
+    if (!h.id) h.id = 'popoverTitle';
+    pop.setAttribute('aria-labelledby', h.id); pop.removeAttribute('aria-label');
     h.title = L('按住标题拖动可移开浮窗；方向键微调位置', 'Drag header to move panel; arrow keys nudge');
     if (!h.querySelector('.pop-head-close')) {
       const x = document.createElement('button');
@@ -1657,28 +1874,45 @@
   }
   // closing without a choice runs the pending cancel action (e.g. drops a new mark); accept: the pending choice
   // stands (marking band after band, the next click accepts the size suggested for the last)
-  function closePop(accept) {
+  function closePop(accept, restore = true) {
     endPopDrag();
     if (!popOpen) return;
+    const aeBefore = document.activeElement, aeInPop = !!(aeBefore && aeBefore !== pop && pop.contains(aeBefore));
     popOpen = false; pop.classList.add('hidden'); pop.classList.remove('pop-wide');
     const c = accept ? popAccept : popCancel; popCancel = null; popAccept = null;
+    const opener = popOpener; popOpener = null;
     if (c) c();
+    const ae = document.activeElement;
+    if (restore && opener && opener.isConnected && typeof opener.focus === 'function' && (aeInPop || !pop.contains(ae)) && (!ae || ae === document.body || ae === pop || aeInPop)) {
+      opener.focus({ preventScroll: true });
+    } else if (aeInPop && aeBefore !== pop && typeof aeBefore.blur === 'function') {
+      // a hidden input would otherwise keep focus (and swallow Esc before the workspace can close)
+      aeBefore.blur();
+    }
   }
   function placePop(anchor, useSaved = false) { placePopNear(anchor.getBoundingClientRect(), useSaved); }
   // beside a rect: on its right, or on its left when the right has no room (never over the thing it is about)
   function placePopNear(r, useSaved = true) {
+    const wasOpen = popOpen;
+    if (!wasOpen) { const ae = document.activeElement; popOpener = ae && ae !== document.body && !pop.contains(ae) ? ae : null; }
     decoratePopHead();
     pop.classList.remove('hidden'); popOpen = true;
-    if (useSaved && popPos) { movePop(popPos.x, popPos.y, true); return; }
-    const pw = pop.offsetWidth || 260;
-    const defX = r.right + 10 + pw > innerWidth - 6 ? r.left - pw - 10 : r.right + 10;
-    movePop(defX, r.top - 10, false);
+    if (useSaved && popPos) movePop(popPos.x, popPos.y, true);
+    else {
+      const pw = pop.offsetWidth || 260;
+      const defX = r.right + 10 + pw > innerWidth - 6 ? r.left - pw - 10 : r.right + 10;
+      movePop(defX, r.top - 10, false);
+    }
+    if (!wasOpen) focusPop();
   }
   function placePopAt(x, y, useSaved = false) {
+    const wasOpen = popOpen;
+    if (!wasOpen) { const ae = document.activeElement; popOpener = ae && ae !== document.body && !pop.contains(ae) ? ae : null; }
     decoratePopHead();
     pop.classList.remove('hidden'); popOpen = true;
-    if (useSaved && popPos) { movePop(popPos.x, popPos.y, true); return; }
-    movePop(x, y, false);
+    if (useSaved && popPos) movePop(popPos.x, popPos.y, true);
+    else movePop(x, y, false);
+    if (!wasOpen) focusPop();
   }
   pop.addEventListener('pointerdown', e => {
     if (e.button !== 0 || popDrag || e.target.closest('button.pop-head-close')) return;
@@ -1693,7 +1927,15 @@
   });
   pop.addEventListener('lostpointercapture', endPopDrag);
   pop.addEventListener('keydown', e => {
-    if (e.isComposing || !e.target.classList?.contains('pop-grip-head')) return;
+    if (e.isComposing) return;
+    if (e.key === 'Tab') {
+      const list = popFocusables(); if (!list.length) return;
+      const first = list[0], last = list[list.length - 1], i = list.indexOf(document.activeElement);
+      if (e.shiftKey && i <= 0) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (i === -1 || i === list.length - 1)) { e.preventDefault(); first.focus(); }
+      return;
+    }
+    if (!e.target.classList?.contains('pop-grip-head')) return;
     const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
     if (!d) return;
     e.preventDefault();
@@ -1709,7 +1951,7 @@
   window.addEventListener('blur', endPopDrag);
   // the popover dropped without its pending actions (the state it belongs to is being replaced)
   window.addEventListener('resize', () => { endPopDrag(); if (popOpen) movePop(pop.offsetLeft, pop.offsetTop, !!popPos); });
-  function dropPop() { endPopDrag(); popOpen = false; popCancel = popAccept = null; pop.classList.add('hidden'); pop.classList.remove('pop-wide'); }
+  function dropPop() { endPopDrag(); popOpen = false; popCancel = popAccept = null; popOpener = null; pop.classList.add('hidden'); pop.classList.remove('pop-wide'); }
   App.on(what => { if (what === 'loaded' || what === 'empty') { popPos = null; endPopDrag(); } });
   document.addEventListener('mousedown', e => { if (popOpen && !pop.contains(e.target) && !e.target.classList.contains('more') && e.target !== $('editor')) closePop(); });
   function openUnifyHeightPopover(anchor, preferredScope) {
@@ -1795,6 +2037,7 @@
   if ($('btnUnifyHeightStage')) $('btnUnifyHeightStage').onclick = e => { e.stopPropagation(); openUnifyHeightPopover($('btnUnifyHeightStage'), App.boxSelection().length >= 2 ? 'selected' : 'all'); };
   if ($('unifySelectedBoxes')) $('unifySelectedBoxes').onclick = e => { e.stopPropagation(); openUnifyHeightPopover($('unifySelectedBoxes'), 'selected'); };
   const shortName = name => String(name || '').replace(/\s*\(.*?\)/g, '').replace(/\*$/, '');
+  const ladderShort = lad => shortName(lad ? G.ProteinLadders.label(lad) : '');
   /* size of a marker band: the ladder's sizes (the suggested one highlighted; Enter takes it) or any value. A new
    * mark: Esc or a click elsewhere drops it; the next band clicked accepts the suggestion. was: the piece's marks
    * before (null: none — left without a choice, it stays so) */
@@ -1806,7 +2049,7 @@
     pop.innerHTML = `<h4>${L(`膜条 ${esc(pc.letter)}：这条 Marker 带是多少 kDa？`, `Strip ${esc(pc.letter)}: what size is this marker band (kDa)?`)}</h4>
       <div class="kda-grid">${sizes.map(k => `<button data-k="${k}" class="${k === sug ? 'on' : ''}${lad && (lad.ref || []).includes(k) ? ' ref' : ''}"${lad && (lad.ref || []).includes(k) ? ` title="${L('参考带（彩色 / 加粗）', 'Reference band (coloured / bold)')}"` : ''}>${k}</button>`).join('')}</div>
       <div class="field inline"><label class="inline-label">${L('其他', 'Other')}</label><input type="number" id="pKda" class="num" step="any" min="0" placeholder="${sug || 'kDa'}"> kDa${sug ? `<span class="hint" style="margin:0 0 0 auto">${L('回车', 'Enter')} = ${sug}</span>` : ''}</div>
-      <p class="hint">${lad ? L(`按 ${esc(shortName(lad.name))} 列出（橙色 = 参考带）`, `Sizes of ${esc(shortName(lad.name))} (orange = reference bands)`)
+      <p class="hint">${lad ? L(`按 ${esc(ladderShort(lad))} 列出（橙色 = 参考带）`, `Sizes of ${esc(ladderShort(lad))} (orange = reference bands)`)
         : L('还没选 Marker 型号（左侧第 4 步最上面），列出的是常见分子量', 'No ladder chosen yet (top of step 4 on the left): these are common sizes')}</p>
       <div class="actions">${isNew ? `<button class="btn sm" id="pNo">${L('不加了', "Don't add")}</button>` : `<button class="btn sm danger" id="pDelMark">${L('删除这条', 'Delete this one')}</button>`}<button class="btn sm primary" id="pOk">${L('确定', 'OK')}</button></div>`;
     placePopAt(cx + 14, cy - 30);
@@ -1835,15 +2078,15 @@
   // Clicking a piece's chip marks that piece, zoomed in.
   const markState = s => ({ manual: L('可算分子量', 'MW ready'), few: L('已标 1 条', '1 tick marked'), none: L('未标', 'Not marked') })[s];
   // the ladder menu, grouped by maker
-  const ladderOptions = sel => G.ProteinLadders.groups().map(g => `<optgroup label="${esc(g.vendor)}">${g.ladders.map(l => `<option value="${l.id}"${l.id === sel ? ' selected' : ''}>${G.ProteinLadders.isFavorite(l.id) ? '★ ' : ''}${esc(l.name)}</option>`).join('')}</optgroup>`).join('');
+  const ladderOptions = sel => G.ProteinLadders.groups().map(g => `<optgroup label="${esc(g.vendor)}">${g.ladders.map(l => `<option value="${l.id}"${l.id === sel ? ' selected' : ''}>${G.ProteinLadders.isFavorite(l.id) ? '★ ' : ''}${esc(G.ProteinLadders.label(l))}</option>`).join('')}</optgroup>`).join('');
   /* searchable + starred ladder chooser dialog */
   let modelTarget = null, modelCandidate = '', modelReturn = null;
   function closeLadderChooser(restore = true) {
     const dlg = $('markerModelDlg');
-    if (dlg) dlg.classList.add('hidden');
-    const ret = modelReturn;
+    if (!dlg || dlg.classList.contains('hidden')) { modelTarget = null; modelReturn = null; return; }
+    dlg.classList.add('hidden');
     modelTarget = null; modelReturn = null;
-    if (restore && ret?.isConnected) ret.focus({ preventScroll: true });
+    Modal.closed(dlg, { restore });
   }
   function ladderMatches(lad, query) {
     const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -1893,14 +2136,13 @@
     $('markerModelDlg').classList.remove('hidden');
     renderLadderChooser();
     $('markerModelResults').querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
-    $('markerModelSearch').focus();
+    Modal.opened($('markerModelDlg'), { opener: modelReturn, initial: $('markerModelSearch') });
   }
+  Modal.register($('markerModelDlg'), { close: () => closeLadderChooser(true), fallback: () => document.querySelector('.ladder-search-btn') });
   $('markerModelSearch').oninput = () => renderLadderChooser();
   $('markerModelClose').onclick = () => closeLadderChooser();
   $('markerModelCancel').onclick = () => closeLadderChooser();
-  $('markerModelDlg').addEventListener('keydown', e => {
-    if (e.key === 'Escape' && !e.isComposing) { e.stopPropagation(); closeLadderChooser(); }
-  });
+  $('markerModelDlg').addEventListener('mousedown', e => { if (e.target === $('markerModelDlg')) closeLadderChooser(true); });
   $('markerModelApply').onclick = () => {
     if (!modelTarget || modelTarget.state !== App.S) return closeLadderChooser(false);
     const b = modelTarget.blot, id = modelCandidate, lad = G.ProteinLadders.get(id);
@@ -1910,7 +2152,7 @@
     more.forEach(o => App.setLadder(o, id));
     App.commit();
     closeLadderChooser();
-    toast(L(`已选 ${shortName(lad.name)}${more.length ? '，其他膜也用它（不同就在那张膜下面改）' : ''}`, `Chose ${shortName(lad.name)}${more.length ? ' for the other membranes too' : ''}`), 3400);
+    toast(L(`已选 ${ladderShort(lad)}${more.length ? '，其他膜也用它（不同就在那张膜下面改）' : ''}`, `Chose ${ladderShort(lad)}${more.length ? ' for the other membranes too' : ''}`), 3400);
   };
   $('markerModelCustom').onclick = () => {
     const b = modelTarget?.blot;
@@ -1932,7 +2174,7 @@
         `<text x="56" y="${(y(k) + 4).toFixed(1)}" font-size="12" font-weight="${ref ? 700 : 500}" fill="${ref ? '#c2410c' : '#24324a'}">${k}${got ? ' ✓' : ''}</text>`;
     }).join('');
     card.innerHTML = `<div class="lc-head"><b>${L('Marker 参考', 'Marker reference')}</b><button id="lcHide" title="${L('收起（左侧第 4 步里可再打开）', 'Hide (show it again in step 4 on the left)')}">×</button></div>
-      <div class="lc-name" title="${esc(lad.name)}">${esc(shortName(lad.name))}</div>
+      <div class="lc-name" title="${esc(lad.name)}">${esc(ladderShort(lad))}</div>
       <svg width="116" height="${H + 2 * top}" viewBox="0 0 116 ${H + 2 * top}"><rect x="6" y="2" width="44" height="${H + 2 * top - 4}" rx="4" fill="#f1f4fa"/>${bands}</svg>
       <p class="lc-note">${L('按 log 分子量等距的示意，实际间距随胶浓度而变；<b>橙色</b> = 彩色 / 加粗的参考带', 'A sketch spaced by log size; the real spacing depends on the gel; <b>orange</b> = coloured / bold reference bands')}${pc ? L(`；✓ = 膜条 ${esc(pc.letter)} 已标`, `; ✓ = marked on strip ${esc(pc.letter)}`) : ''}</p>`;
     card.classList.remove('hidden');
@@ -1951,7 +2193,7 @@
       const pcs = (b.pieces || []).slice().sort((p, q) => (used.has(q.id) - used.has(p.id)) || (p.letter || '').localeCompare(q.letter || ''));
       html += `<div class="mk-blot" data-blot="${b.id}">${st.blots.length > 1 ? `<div class="mk-title">${esc(App.blotName(b))}</div>` : ''}
         <label class="mk-label">${L('Marker 型号', 'Ladder')}${b.ladderId && b.ladderId === App.prefLadder ? `<span class="mk-note">${L('上次用的', 'used last time')}</span>` : ''}</label>
-        <div class="ladder-sel-row"><select class="ladder-sel${lad ? '' : ' todo'}"><option value=""${lad ? '' : ' selected'}>${L('— 选你用的 Marker —', '— Choose your ladder —')}</option>${ladderOptions(lad ? b.ladderId : null)}</select><button type="button" class="btn sm ladder-search-btn">${L('搜索 / 收藏…', 'Search / star…')}</button></div>
+        <div class="ladder-sel-row"><select class="ladder-sel${lad ? '' : ' todo'}" title="${esc(lad ? G.ProteinLadders.label(lad) : L('— 选你用的 Marker —', '— Choose your ladder —'))}"><option value=""${lad ? '' : ' selected'}>${L('— 选你用的 Marker —', '— Choose your ladder —')}</option>${ladderOptions(lad ? b.ladderId : null)}</select><button type="button" class="btn sm ladder-search-btn">${L('搜索 / 收藏…', 'Search / star…')}</button></div>
         ${lad ? `<div class="mk-sizes" title="${L('这个型号的条带（官方列表），橙色是彩色 / 加粗的参考带', "This ladder's bands (the maker's list); orange = coloured / bold reference bands")}">${lad.sizes.map(k => `<span class="${(lad.ref || []).includes(k) ? 'ref' : ''}">${k}</span>`).join('')}</div>` : ''}
         ${hasM ? '' : `<p class="hint warn-t">${L('这张膜没有 Marker 图（第 1 步）：在曝光图上看得见 Marker 的话也可以标。', 'This membrane has no marker picture (step 1): if the marker shows on an exposure, you can mark it there.')}</p>`}
         <div class="mk-chips">${pcs.map(pc => {
@@ -2051,7 +2293,7 @@
       const sugg = G.ProteinLadders.suggest(kda);
       // the tag: the row's colour on the membrane and the pieces it comes from; dragged = order in the figure
       el.innerHTML = `<span class="grip" style="--c:${App.rowColor(row)}" title="${L(`蛋白框 ${esc(modLabel(row))}。上下拖动调整这一行在成图里的位置（或选中后 Alt+↑↓）`, `Boxes ${esc(modLabel(row))}. Drag up or down to move this row in the figure (or select it and press Alt+↑↓)`)}">${esc(shortLabel(row))}</span>
-        <button class="row-name-link link" title="${L('在成图上填写名称', 'Edit the name on the figure')}">${esc(row.name || L('未命名蛋白', 'Unnamed protein'))}</button>
+        <button class="row-name-link link" title="${row.name ? esc(row.name) + ' — ' : ''}${L('点这里在成图上填写名称', 'Click to edit the name on the figure')}">${esc(row.name || L('未命名蛋白', 'Unnamed protein'))}</button>
         <span class="kda">${row.partialBlock ? L('余道 · 请核对','Remaining lanes · review') : kda ? '≈' + Math.round(kda) + ' kDa' : row.weak ? L('弱信号', 'Weak signal') : ''}</span>
         <button class="expo-chip${isBest ? ' best' : ' other'}${App.expoVerdict(curE) === 'sat' ? ' sat' : ''}" data-act="expo" title="${cur ? esc(App.expoLabel(cur)) + L('：', ': ') : ''}${isBest ? L('正在用推荐的曝光', 'Using the recommended exposure') : L('正在用的不是推荐曝光', 'Not the recommended exposure')}${L('｜点开对比全部曝光', ' | click to compare all exposures')}">${isBest ? '★ ' : ''}${cur ? esc(App.expoLabel(cur)) : '—'}</button>
         <button class="x visibility" data-act="hide" title="${row.hidden ? L('显示这一行', 'Show this row') : L('隐藏这一行', 'Hide this row')}">${row.hidden ? L('显示', 'Show') : L('隐藏', 'Hide')}</button>
@@ -2079,13 +2321,13 @@
     if (hid) { const restore = document.createElement('button'); restore.className = 'btn sm show-all-rows'; restore.textContent = L(`显示全部 ${hid} 个隐藏框`, `Show all ${hid} hidden boxes`); restore.onclick = done(() => st.rows.forEach(r => { r.hidden = false; })); box.prepend(restore); }
     $('stRows').textContent = st.rows.length ? L(`${vis} 行${hid ? ` · ${hid} 行隐藏` : ''}`, `${pl(vis, 'row')}${hid ? ` · ${hid} hidden` : ''}`) : '';
     $('sum3').innerHTML = L(`<b>${vis}</b> 个蛋白框${hid ? `（另有 ${hid} 个已隐藏）` : ''}`,
-      `<b>${vis}</b> protein box${vis === 1 ? '' : 'es'}${hid ? ` (${hid} manually hidden ${hid === 1 ? 'one' : 'ones'} hidden)` : ''}`);
+      `<b>${vis}</b> protein box${vis === 1 ? '' : 'es'}${hid ? ` (${hid} manually hidden)` : ''}`);
   }
   /* step 5: the proteins' names in figure order (Enter: the next one) */
   function renderNames() {
     const st = S(), vis = App.rowsInColumn(App.activeColumn).filter(r => !r.hidden);
     const named = vis.filter(r => r.name).length, fl = App.figLanes(), ln = fl.filter(j => st.lanes[j - 1].name).length;
-    $('stLanes').textContent = L(`蛋白 ${named}/${vis.length} · 泳道 ${ln}/${fl.length}`, `${named}/${vis.length} · ${ln}/${fl.length}`);
+    $('stLanes').textContent = L(`蛋白 ${named}/${vis.length} · 泳道 ${ln}/${fl.length}`, `${named}/${vis.length} proteins · ${ln}/${fl.length} lanes`);
     $('sum5').innerHTML = L(`蛋白名 <b>${named}/${vis.length}</b> · 泳道名 <b>${ln}/${fl.length}</b>`, `Protein names <b>${named}/${vis.length}</b> · lane names <b>${ln}/${fl.length}</b>`);
   }
   /* the selected row, opened: its exposures (weakest to strongest; ★ = recommended, red pixels = clipped) and
@@ -2415,6 +2657,7 @@
     const st = S(), n = st.lanes.length;
     const opts = sel => st.lanes.map((l, i) => `<option value="${i + 1}"${i + 1 === sel ? ' selected' : ''}>${i + 1}${l.name ? ' · ' + esc(l.name.replace(/\*/g, '')).slice(0, 10) : ''}</option>`).join('');
     $('rangeA').innerHTML = opts(st.range[0]); $('rangeB').innerHTML = opts(st.range[1]);
+    for (const id of ['rangeA', 'rangeB']) { const el = $(id); el.title = el.options[el.selectedIndex]?.textContent || ''; }
     $('laneList').innerHTML = st.lanes.map((l, i) => `<div class="item${i + 1 < st.range[0] || i + 1 > st.range[1] ? ' out' : ''}"><span class="idx">${i + 1}</span><span style="flex:1">${esc(l.name) || '<span class="muted">—</span>'}</span>
       <label class="switch"><input type="checkbox" data-j="${i + 1}" ${l.hidden ? '' : 'checked'}>${L('显示', 'Show')}</label></div>`).join('');
     $('laneList').querySelectorAll('[data-j]').forEach(c => c.addEventListener('change', done(e => { st.lanes[+c.dataset.j - 1].hidden = !e.target.checked; })));
@@ -2422,11 +2665,12 @@
   const onRange = done(() => {
     let a = +$('rangeA').value, b = +$('rangeB').value; if (a > b) [a, b] = [b, a];
     S().range = [a, b];
+    for (const id of ['rangeA', 'rangeB']) { const el = $(id); el.title = el.options[el.selectedIndex]?.textContent || ''; }
   });
   $('rangeA').addEventListener('change', onRange); $('rangeB').addEventListener('change', onRange);
   $('btnRangeAuto').onclick = done(() => App.fitLanes(true, App.activeColumn));
 
-  const columnName = c => c.title || L(`第 ${App.layoutColumns().indexOf(c) + 1} 列`, `Column ${App.layoutColumns().indexOf(c) + 1}`);
+  const columnName = c => (c && c.title && c.title.trim()) || L(`第 ${App.layoutColumns().indexOf(c) + 1} 列`, `Column ${App.layoutColumns().indexOf(c) + 1}`);
   function activateColumn(id) {
     if (id === App.activeColumn) return;
     if (edit) closeEd(false); closePop(); App.activeColumn = id; App.refresh();
@@ -2504,16 +2748,16 @@
       <div class="field inline"><label class="inline-label">${L('字号', 'Font size')}</label><input type="number" id="pbPt" min="4" max="14" step="0.5" class="num" placeholder="${S().style.fontPt}" value="${bk.pt || ''}"> pt
         <span class="hint" style="margin:0">${L('留空 = 跟随全局字号', 'Empty = the figure font size')}</span></div>
       <div class="field inline"><label><input type="checkbox" id="pbVertical" ${bk.vertical ? 'checked' : ''}>${L('竖排文字', 'Vertical text')}</label><label><input type="checkbox" id="pbLine" ${bk.line ? 'checked' : ''}>${L('直线样式', 'Straight line')}</label></div>
-      <div class="field inline">${G.FigureText.weightField('pbWeight', bk.weight)}<label>${L('颜色','Colour')} <select id="pbColor"><option value="">${L('默认','Default')}</option><option value="red">${L('红色','Red')}</option></select></label></div>
+      <div class="field inline">${G.FigureText.weightField('pbWeight', bk.weight)}<label class="inline-label" for="pbColor">${L('颜色','Colour')} <select id="pbColor"><option value="">${L('默认','Default')}</option><option value="red">${L('红色','Red')}</option></select></label></div>
       <p class="hint">${L('在成图上拖动括号两端的小方块，可以直接修改覆盖范围。', 'Drag the small handles at the bracket ends on the figure to change its span.')}</p>
       <div class="actions"><button class="btn sm danger" id="pbDel">${L('删除', 'Delete')}</button><button class="btn sm primary" id="pbOk">${L('完成', 'Done')}</button></div>`;
-    placePopNear(at);
     const q = id => pop.querySelector('#' + id);
+    G.NoteUI?.formats(q('pbText'), bk, 'text');
+    placePopNear(at);
     q('pbVertical').onchange = done(e => { bk.vertical = e.target.checked; }); q('pbLine').onchange = done(e => { bk.line = e.target.checked; });
     q('pbWeight').onchange = done(e => { const w = +e.target.value; if (w === 400) delete bk.weight; else bk.weight = w; });
     q('pbColor').value=bk.color||'';q('pbColor').onchange=done(e=>{bk.color=e.target.value;});
     q('pbText').addEventListener('input', live(e => { G.FigureText.edit(bk,'text',e.target.value.replace(/\s*↵\s*/g, '\n')); }));
-    G.NoteUI?.formats(q('pbText'),bk,'text');
     q('pbText').addEventListener('change', done());
     q('pbText').addEventListener('keydown', e => { if (e.key === 'Enter' && !composing(e)) closePop(); });
     q('pbPt').addEventListener('input', live(e => { const v = +e.target.value; if (e.target.value !== '' && v >= 4 && v <= 14) bk.pt = v; else if (e.target.value === '') delete bk.pt; }));
@@ -2545,15 +2789,15 @@
         <span class="hint" style="margin:0">${L('在成图上上下拖动箭头，可以移到这一行的另一条带', 'Drag the arrow up or down on the figure to move it to another band of this row')}</span></div>
       <div class="field inline"><label class="inline-label">${L('字号', 'Font size')}</label><input type="number" id="paPt" min="4" max="14" step="0.5" class="num" placeholder="${S().style.fontPt}" value="${a.pt || ''}"> pt
         <span class="hint" style="margin:0">${L('留空 = 跟随全局字号', 'Empty = the figure font size')}</span></div>
-      <div class="field inline">${G.FigureText.weightField('paWeight', a.weight)}<label>${L('颜色','Colour')} <select id="paColor"><option value="">${L('默认','Default')}</option><option value="red">${L('红色','Red')}</option></select></label></div>
+      <div class="field inline">${G.FigureText.weightField('paWeight', a.weight)}<label class="inline-label" for="paColor">${L('颜色','Colour')} <select id="paColor"><option value="">${L('默认','Default')}</option><option value="red">${L('红色','Red')}</option></select></label></div>
       <div class="actions"><button class="btn sm danger" id="paDel">${L('删除', 'Delete')}</button><button class="btn sm primary" id="paOk">${L('完成', 'Done')}</button></div>`;
-    pop.querySelector('#paSym').value = a.sym;
-    placePopNear(at);
     const q = id => pop.querySelector('#' + id);
+    q('paSym').value = a.sym;
+    G.NoteUI?.formats(q('paText'), a, 'text');
+    placePopNear(at);
     q('paWeight').onchange = done(e => { const w = +e.target.value; if (w === 400) delete a.weight; else a.weight = w; });
     q('paColor').value=a.color||'';q('paColor').onchange=done(e=>{a.color=e.target.value;});
     q('paText').addEventListener('input', live(e => { G.FigureText.edit(a,'text',e.target.value); }));
-    G.NoteUI?.formats(q('paText'),a,'text');
     q('paText').addEventListener('change', done());
     q('paText').addEventListener('keydown', e => { if (e.key === 'Enter' && !composing(e)) closePop(); });
     q('paSym').addEventListener('change', done(e => { a.sym = e.target.value; }));
@@ -2642,11 +2886,16 @@
       return;
     }
     host.className = 'dpiline is-low';
+    const limiter = App.dpiLimiter?.(), inset = limiter?.inset;
+    const insetLower = inset ? [2, 3, 4].filter(z => z < inset.zoom) : [];
     const desc = safe < 2
-      ? L(`原图横向像素较少（最窄每道 2 mm 下仍不足 300 dpi），右上角 ${dpi} dpi 只加密文字线条；建议直接导 <b>可编辑 PPT</b> 或 <b>SVG</b>（文字矢量、原图不糊）。`,
-        `Few horizontal source pixels (below 300 dpi even at 2 mm/lane); top-right ${dpi} dpi only sharpens text/lines. Export <b>editable PPT</b> or <b>SVG</b> for crisp vector text.`)
-      : L(`右上角 ${dpi} dpi 仅加密文字线条；当前每道 ${mm} mm 下原图条带仅 <b>${eff} dpi</b>，导 PNG/TIFF 会显糊。投稿建议缩窄至每道 <b>${safe} mm</b>，或直接导 <b>可编辑 PPT</b> / <b>SVG</b>。`,
-        `Top-right ${dpi} dpi sharpens text/lines only; at ${mm} mm/lane the source bands are <b>${eff} dpi</b> and will look soft in PNG/TIFF. Shrink to <b>${safe} mm</b>/lane for print, or export <b>editable PPT</b> / <b>SVG</b>.`);
+      ? inset
+        ? L(`当前最紧的分辨率来自 <b>×${inset.zoom} 局部放大框</b>：每道 ${mm} mm 下原图条带只有 ${eff} dpi（最窄 2 mm 也不足 300 dpi），右上角 ${dpi} dpi 只加密文字线条。${insetLower.length ? `可把放大倍数调到 ×${insetLower.join('/×')}，或` : '可降低放大倍数，或'}直接导 <b>可编辑 PPT</b> / <b>SVG</b>（文字矢量、原图不糊）。`,
+          `The <b>×${inset.zoom} zoom inset</b> has the tightest source resolution: at ${mm} mm/lane the bands are ${eff} dpi (still below 300 dpi at 2 mm/lane); top-right ${dpi} dpi sharpens text/lines only. ${insetLower.length ? `Lower the inset zoom to ×${insetLower.join('/×')}, or export` : 'Reduce the inset zoom, or export'} <b>editable PPT</b> / <b>SVG</b> for crisp vector text.`)
+        : L(`原图横向像素较少（最窄每道 2 mm 下仍不足 300 dpi），右上角 ${dpi} dpi 只加密文字线条；建议直接导 <b>可编辑 PPT</b> 或 <b>SVG</b>（文字矢量、原图不糊）。`,
+          `Few horizontal source pixels (below 300 dpi even at 2 mm/lane); top-right ${dpi} dpi only sharpens text/lines. Export <b>editable PPT</b> or <b>SVG</b> for crisp vector text.`)
+      : L(`右上角 ${dpi} dpi 仅加密文字线条；当前每道 ${mm} mm 下原图条带仅 <b>${eff} dpi</b>，导 PNG/TIFF 会显糊。投稿建议缩窄至每道 <b>${safe} mm</b>${inset ? `（当前最紧的是 ×${inset.zoom} 局部放大框${insetLower.length ? `，也可把放大倍数调到 ×${insetLower.join('/×')}` : ''}）` : ''}，或直接导 <b>可编辑 PPT</b> / <b>SVG</b>。`,
+        `Top-right ${dpi} dpi sharpens text/lines only; at ${mm} mm/lane the source bands are <b>${eff} dpi</b> and will look soft in PNG/TIFF. Shrink to <b>${safe} mm</b>/lane for print${inset ? ` (the ×${inset.zoom} zoom inset is the tightest${insetLower.length ? `; you can also lower its zoom to ×${insetLower.join('/×')}` : ''})` : ''}, or export <b>editable PPT</b> / <b>SVG</b>.`);
     const actions = [];
     if (safe >= 2 && mm > safe) actions.push(`<button type="button" class="btn sm dpi-fix-btn" id="btnSafeW">${L(`改为 ${safe} mm`, `Set ${safe} mm`)}</button>`);
     actions.push(`<button type="button" class="btn sm ghost dpi-pptx-btn" id="btnSafePptx">${L('直接导可编辑 PPT', 'Export editable PPT')}</button>`);
@@ -2661,6 +2910,7 @@
     const st = S(), sel = $('viewBlot');
     sel.classList.toggle('hidden', st.blots.length < 2);
     sel.innerHTML = st.blots.map(b => `<option value="${b.id}"${b.id === App.viewBlot ? ' selected' : ''}>${esc(App.blotName(b))}</option>`).join('');
+    sel.title = sel.options[sel.selectedIndex]?.textContent || '';
     const b = App.blot(App.viewBlot), rec = G.View.curImage();
     $('fitSel').disabled = !App.selRow;
     const dimensionRow = App.row(App.selRow), dimensionSegment = dimensionRow && (dimensionRow.segs.find(segment => App.boxId(segment) === App.selSeg) || dimensionRow.segs[0]);
@@ -2738,14 +2988,26 @@
     lastFig = f;
     prev.innerHTML = f.svg;
     const svg = prev.querySelector('svg'), bx = $('previewBox').getBoundingClientRect();
-    const k = Math.max(0.5, Math.min((bx.width - 88) / f.w, (bx.height - 48) / f.h, 4));
+    const isMultiCol = (f?.columnBoxes?.length || 0) > 1;
+    prev.classList.toggle('is-multicol', isMultiCol);
+    const padX = isMultiCol ? 140 : 108;
+    const k = Math.max(0.5, Math.min((bx.width - padX) / f.w, (bx.height - 48) / f.h, 4));
     svg.removeAttribute('width'); svg.removeAttribute('height');
     svg.style.width = (f.w * k) + 'px'; svg.style.height = (f.h * k) + 'px';
     prevScale = k;
     drawRowTags(f);
     drawQuantOverlay(f);
     if (inQuant()) qSchedule();     // a change lands in the table on the next frame
-    $('figSize').textContent = `${(f.w / App.MM).toFixed(1)} × ${(f.h / App.MM).toFixed(1)} mm`;
+    // The size readout describes the exported figure, not the preview: unnamed protein rows show
+    // a placeholder name only while editing, so preview bounds differ between Chinese and English.
+    // Use forPPT=true to measure export bounds without re-rasterising canvases; hide when no figure exists.
+    const st = S(), hasFig = !!(st && st.rows.some(r => !r.hidden) && (App.curStep || st.step) >= 3);
+    if (!hasFig) $('figSize').textContent = '';
+    else if (!App.dragging) {
+      let ef = f;
+      try { ef = G.BRender.build(false, true); } catch (e) { ef = f; }
+      $('figSize').textContent = `${(ef.w / App.MM).toFixed(1)} × ${(ef.h / App.MM).toFixed(1)} mm`;
+    }
     if (!App.dragging) {
       const ck = App.checks();
       showWarnings(f.warnings.concat(ck.warn));
@@ -2945,6 +3207,24 @@
   App.onSwap = () => {
     if (edit) { edit = null; G.ProteinNames?.onEditorClosed?.(); fed.classList.add('hidden'); fta.classList.add('hidden'); bar.classList.add('hidden'); }
     dropPop();App.selectedBoxes.clear();
+  };
+  App.onStepSwapped = n => {
+    const st = S(); if (!st) return;
+    openSteps.clear(); openSteps.add(n);
+    const b = App.blot(App.viewBlot) || st.blots[0];
+    if (n === 2) {
+      if (b) { App.viewBlot = b.id; pcSeen.add(b.id); const mk = App.markerRec(b); if (mk) App.viewImg = mk.id; }
+      App.setMode('pieces');
+      G.View.piecesStart();
+    } else if (n === 4) {
+      if (b) { App.viewBlot = b.id; const mk = App.markerRec(b); if (mk) App.viewImg = mk.id; }
+      App.setMode('marks');
+      App.markFocus = null;
+    } else {
+      if (App.mode) App.setMode(null);
+      if (n === 1 && b && b.marker) App.viewImg = b.marker;
+      if (n >= 3 && b && App.images.get(App.viewImg)?.kind === 'marker') App.viewImg = null;
+    }
   };
 
   let press = null;
@@ -3161,30 +3441,136 @@
     if (inQuant()) return;          // the workspace marks rows itself, and does not reorder them
     const svg = prev.querySelector('svg'); if (!svg) return;
     const ov = document.createElement('div'); ov.className = 'prev-ov'; prev.appendChild(ov);
-    const colOrder = (f?.columnBoxes || []).map(c => ({ id: c.id, ...columnBodyBounds(c.id) }));
+    const pr = prev.getBoundingClientRect(), sr = svg.getBoundingClientRect();
+    const svgL = sr.left - pr.left, svgR = sr.right - pr.left, svgB = sr.bottom - pr.top;
+    const colOrder = (f?.columnBoxes || []).map(c => {
+      const scr = columnScreenBounds(c.id), body = columnBodyBounds(c.id);
+      return { id: c.id, x0: Math.min(scr.x0, body.x0), x1: Math.max(scr.x1, body.x1), bodyX0: body.x0, bodyX1: body.x1 };
+    });
     const colIdxOf = new Map(colOrder.map((c, i) => [c.id, i]));
-    rowRects(f).forEach(r => {
+    const multi = colOrder.length > 1;
+    const colEls = new Map();
+    if (colOrder.length > 2) {
+      svg.querySelectorAll('g[data-layout-column]').forEach(g => {
+        const rects = [...g.querySelectorAll('image, text, path, line')].map(el => {
+          const b = el.getBoundingClientRect();
+          return b.width > 0 && b.height > 0 ? { x0: b.left - pr.left, x1: b.right - pr.left, y0: b.top - pr.top, y1: b.bottom - pr.top } : null;
+        }).filter(Boolean);
+        colEls.set(g.dataset.layoutColumn, rects);
+      });
+    }
+    const colBandBounds = (colId, y0, y1, fallback) => {
+      const rects = colEls.get(colId);
+      if (!rects || !rects.length) return fallback;
+      let x0 = Infinity, x1 = -Infinity;
+      for (const rc of rects) {
+        if (rc.y1 > y0 && rc.y0 < y1) { x0 = Math.min(x0, rc.x0); x1 = Math.max(x1, rc.x1); }
+      }
+      return x0 < Infinity ? { x0, x1 } : fallback;
+    };
+    const dockedPerCol = new Map();
+    const rects = rowRects(f);
+    // Compute per-column pill height and de-overlapped vertical centers so even ultra-wide zoomed-out rows never touch.
+    const colRowsMap = new Map();
+    rects.forEach(r => {
+      if (!colRowsMap.has(r.columnId)) colRowsMap.set(r.columnId, []);
+      colRowsMap.get(r.columnId).push(r);
+    });
+    const pillPos = new Map(), colPillH = new Map();
+    colRowsMap.forEach((list, cid) => {
+      const mids = list.map(r => (r.top + r.bot) / 2);
+      let minStep = Infinity;
+      for (let i = 1; i < mids.length; i++) minStep = Math.min(minStep, Math.abs(mids[i] - mids[i - 1]));
+      const h = multi ? Math.min(14, Math.max(11, Math.floor(minStep - 1))) : (minStep < 19 ? Math.max(12, Math.floor(minStep - 1)) : null);
+      if (h != null) colPillH.set(cid, h);
+      const minGap = (h ?? 18) + 1;
+      const ys = mids.slice();
+      if (ys.length > 1 && minStep < minGap) {
+        for (let i = 1; i < ys.length; i++) if (ys[i] < ys[i - 1] + minGap) ys[i] = ys[i - 1] + minGap;
+        const shift = ((mids[0] + mids[mids.length - 1]) - (ys[0] + ys[ys.length - 1])) / 2;
+        for (let i = 0; i < ys.length; i++) ys[i] += shift;
+      }
+      list.forEach((r, i) => pillPos.set(r.id, ys[i]));
+    });
+    rects.forEach(r => {
       const row = App.row(r.id); if (!row) return;
-      const ci = colIdxOf.get(r.columnId) ?? 0, cur = colOrder[ci] || columnBodyBounds(r.columnId);
-      const prevCol = ci > 0 ? colOrder[ci - 1] : null, nextCol = ci + 1 < colOrder.length ? colOrder[ci + 1] : null;
-      const leftGap = prevCol ? (cur.x0 - prevCol.x1) : Infinity, rightGap = nextCol ? (nextCol.x0 - cur.x1) : Infinity;
-      const midY = (r.top + r.bot) / 2;
+      const ci = colIdxOf.get(r.columnId) ?? 0;
+      const isFirst = ci === 0, isLast = ci === colOrder.length - 1;
+      const midY = pillPos.get(r.id) ?? ((r.top + r.bot) / 2);
       const t = document.createElement('div');
-      t.className = 'rowtag' + (row.id === App.selRow ? ' sel' : '') + (leftGap < 28 ? ' is-inset' : '');
+      t.className = 'rowtag' + (row.id === App.selRow ? ' sel' : '');
       t.dataset.row = r.id; t.textContent = shortLabel(row);
       t.title = L(`蛋白框 ${modLabel(row)}。上下拖动只调整顺序；左右拖动对齐泳道，设置各自独立`,
         `Boxes ${modLabel(row)}. Drag up or down to reorder only; drag bands left or right to line up lanes. Settings stay independent`);
-      t.style.left = (leftGap < 28 ? (r.x0 + 2) : (cur.x0 - 4)) + 'px'; t.style.top = midY + 'px';
-      ov.appendChild(t);
       const menu = document.createElement('button');
-      menu.className = 'row-menu' + (rightGap < 46 ? ' is-inset' : '');
+      menu.className = 'row-menu';
       menu.dataset.row = r.id; menu.textContent = '⋯';
       menu.title = L('区域设置与 Marker 显示', 'Region settings and marker visibility');
       menu.setAttribute('aria-label', menu.title);
-      menu.style.left = (rightGap < 46 ? (r.x1 - 2) : (cur.x1 + 3)) + 'px'; menu.style.top = midY + 'px';
       menu.onclick = e => { e.stopPropagation(); markerPopover(row, menu.getBoundingClientRect()); };
+      const hVal = colPillH.get(r.columnId);
+      if (hVal != null) {
+        t.style.height = hVal + 'px';
+        menu.style.height = hVal + 'px';
+        if (hVal <= 12) { t.style.fontSize = '9.5px'; menu.style.fontSize = '10px'; }
+      }
+      ov.appendChild(t);
       ov.appendChild(menu);
+
+      if (!multi) {
+        t.style.left = (svgL - 4) + 'px';
+        t.style.top = midY + 'px';
+        menu.style.left = (svgR + 4) + 'px';
+        menu.style.top = midY + 'px';
+      } else if (isFirst) {
+        // Multi-column leftmost column: keep [⋯][B#] cleanly outside the SVG left edge so interior seams stay unobstructed.
+        t.style.left = (svgL - 4) + 'px';
+        t.style.top = midY + 'px';
+        const tw = t.getBoundingClientRect().width || 24;
+        menu.classList.add('on-left');
+        menu.style.left = (svgL - 4 - tw - 2) + 'px';
+        menu.style.top = midY + 'px';
+      } else if (isLast) {
+        // Multi-column rightmost column: keep [B#][⋯] cleanly outside the SVG right edge.
+        t.classList.add('on-right');
+        t.style.left = (svgR + 4) + 'px';
+        t.style.top = midY + 'px';
+        const tw = t.getBoundingClientRect().width || 24;
+        menu.style.left = (svgR + 4 + tw + 2) + 'px';
+        menu.style.top = midY + 'px';
+      } else {
+        // 3+ column interior column: place in exact free inter-column whitespace, or dock cleanly below the column.
+        const prevCol = colOrder[ci - 1], curCol = colOrder[ci], nextCol = colOrder[ci + 1];
+        const bandY0 = midY - 10, bandY1 = midY + 10;
+        const prevB = colBandBounds(prevCol.id, bandY0, bandY1, { x0: prevCol.bodyX0, x1: prevCol.bodyX1 });
+        const curB = colBandBounds(curCol.id, bandY0, bandY1, { x0: curCol.bodyX0, x1: curCol.bodyX1 });
+        const nextB = colBandBounds(nextCol.id, bandY0, bandY1, { x0: nextCol.bodyX0, x1: nextCol.bodyX1 });
+        const leftFree = curB.x0 - prevB.x1;
+        const rightFree = nextB.x0 - curB.x1;
+        const availLeft = ci - 1 > 0 ? leftFree / 2 : leftFree;
+        const availRight = ci + 1 < colOrder.length - 1 ? rightFree / 2 : rightFree;
+        t.classList.add('is-compact');
+        menu.classList.add('is-compact');
+        const tw = t.getBoundingClientRect().width || 20;
+        const mw = menu.getBoundingClientRect().width || 16;
+        if (availLeft >= tw + 4 && availRight >= mw + 4) {
+          t.style.left = (curB.x0 - Math.max(2, (availLeft - tw) / 2)) + 'px';
+          t.style.top = midY + 'px';
+          menu.style.left = (curB.x1 + Math.max(2, (availRight - mw) / 2)) + 'px';
+          menu.style.top = midY + 'px';
+        } else {
+          const k = dockedPerCol.get(r.columnId) || 0;
+          dockedPerCol.set(r.columnId, k + 1);
+          const cx = (curCol.bodyX0 + curCol.bodyX1) / 2;
+          const dockY = svgB + 12 + k * 20;
+          t.style.left = (cx - 1) + 'px';
+          t.style.top = dockY + 'px';
+          menu.style.left = (cx + 1) + 'px';
+          menu.style.top = dockY + 'px';
+        }
+      }
     });
+    prev.style.paddingBottom = dockedPerCol.size ? (24 + Math.max(...dockedPerCol.values()) * 20) + 'px' : '';
     ov.insertAdjacentHTML('beforeend', '<div class="dropline hidden"></div><div class="dropbox hidden"></div><div class="droptip hidden"></div>');
   }
   // the dragged images follow the pointer (svg units)
@@ -3324,7 +3710,12 @@
     return [...by].map(([b, ls]) => L((many ? `${App.blotName(b)} 的` : '') + '膜条 ' + ls.join('、'),
       (ls.length > 1 ? 'strips ' : 'strip ') + ls.join(', ') + (many ? ` of ${App.blotName(b)}` : ''))).join(L('，', '; '));
   };
-  const goTo = id => { const el = $(id); if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); };
+  const goTo = id => {
+    const el = $(id); if (!el) return;
+    const coach = $('coach'), off = coach && !coach.classList.contains('hidden') ? coach.offsetHeight : 0;
+    el.style.scrollMarginTop = (off + 10) + 'px';        // the sticky coach must not cover the step title
+    el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  };
   const flash = x => { const el = typeof x === 'string' ? $(x) : x; if (!el) return; el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1300); };
   const openSteps = new Set();
   // Open the box controls without fitting/panning the image during a source-box gesture.
@@ -3476,7 +3867,10 @@
       coachAct = () => { openStep(3); selectRow(bound[0].id, true); };
     } else if (n === 1) {
       msg = L('第 1 步：同一拍摄布局的图放一组，再选各组的 <b>Marker 参考图</b>（★），完成后点"确认分组"', 'Step 1: group pictures of the same capture layout, choose each <b>marker reference</b> (★), then confirm');
-      coachAct = () => flash('next1');
+      coachAct = () => {
+        const gd = $('galleryDone');
+        flash(gd && gd.getClientRects().length ? gd : 'next1');
+      };
     } else if (n === 2) {
       const curBlot = App.blot(App.viewBlot), bn = st.blots.length > 1 && esc(App.blotName(curBlot));
       const many = bn ? L(`（${bn}${pcUnseen() ? '，看完再看下一组' : ''}）`, ` (${bn}${pcUnseen() ? ', then the next group' : ''})`) : '';
@@ -3539,8 +3933,10 @@
     if (!st) return;
     const cur = App.curStep || st.step, qOn = inQuant();
     toolNav.setAttribute('aria-label', L('制图流程', 'Workflow steps'));
+    const anyMarked = st.blots.some(b => (b.pieces || []).some(pc => App.markInfo(b, pc).ks.length > 0));
+    const mkPending = st.style.showMW && unmarked().length > 0 && (st.step < 5 || !anyMarked);
     toolNav.querySelectorAll('button[data-tool]').forEach((b, i) => {
-      const idx = i + 1, isCur = !qOn && idx === cur, isDone = idx < st.step;
+      const idx = i + 1, isCur = !qOn && idx === cur, isDone = idx < st.step && (idx !== 4 || !mkPending);
       b.innerHTML = `<span class="st-n">${isDone && !isCur ? '✓' : idx}</span><span class="st-lbl">${esc(toolNames()[i])}</span>`;
       b.disabled = idx > st.step;
       b.classList.toggle('on', isCur);
@@ -3554,17 +3950,25 @@
       n = +n;
       const el = $(id);
       if(!openSteps.size && !App.stepsStarted) {openSteps.add(cur); App.stepsStarted=true;}
-      el.classList.toggle('open',openSteps.has(n)); el.classList.toggle('completed',n<st.step);
+      el.classList.toggle('open',openSteps.has(n)); el.classList.toggle('completed',n<st.step && (n!==4 || !mkPending));
       const toggle=el.querySelector('.step-toggle'); if(toggle) {toggle.textContent=openSteps.has(n)?L('收起 ▴','Collapse ▴'):L('展开 ▾','Expand ▾');toggle.disabled=n>st.step;toggle.setAttribute('aria-expanded',String(openSteps.has(n)));}
-      el.classList.toggle('cur', n === cur); el.classList.toggle('done', n < st.step); el.classList.toggle('reach', n === st.step && n !== cur); el.classList.toggle('locked', n > st.step);
+      el.classList.toggle('cur', n === cur); el.classList.toggle('done', n < st.step && (n!==4 || !mkPending)); el.classList.toggle('reach', n === st.step && n !== cur); el.classList.toggle('locked', n > st.step);
     });
     // (a membrane added later goes through the steps again: the figure there is already stays)
+    const hasFigure = st.rows.length > 0 && cur >= 3;
+    $('figureToolbar')?.classList.toggle('hidden', !hasFigure);
+    if (!hasFigure && $('figSize')) $('figSize').textContent = '';
     $('figEmpty').classList.toggle('hidden', !!st.rows.length);
     $('feSub').textContent = L('按左边的步骤走，第 3 步之后成图出现在这里', 'Follow the steps on the left; the figure appears here after step 3');
     $('feSteps').querySelectorAll('li').forEach(li => { const s = +li.dataset.s; li.classList.toggle('done', s < cur); li.classList.toggle('cur', s === cur); });
   }
 
   /* ---------- the first time: what the three columns are for ---------- */
+  function closeTour() {
+    const t = $('tour'); if (t.classList.contains('hidden')) return;
+    t.classList.add('hidden'); G.PrefStorage.setItem('blotfig.tour', '1');
+    Modal.closed(t);
+  }
   function showTour() {
     const t = $('tour');
     t.classList.remove('hidden');
@@ -3572,9 +3976,12 @@
       const r = $(c.dataset.at).getBoundingClientRect();
       c.style.left = Math.max(12, r.left + r.width / 2 - 150) + 'px'; c.style.top = (r.top + 90) + 'px';
     });
+    Modal.opened(t, { opener: document.activeElement && document.activeElement !== document.body ? document.activeElement : $('btnDemo'), initial: $('tourOk') });
   }
-  $('tourOk').onclick = () => { $('tour').classList.add('hidden'); G.PrefStorage.setItem('blotfig.tour', '1'); };
-  $('btnTourAgain').onclick = () => { $('helpDlg').classList.add('hidden'); if (S()) showTour(); };
+  Modal.register($('tour'), { close: closeTour, fallback: () => $('btnDemo') });
+  $('tour').addEventListener('mousedown', e => { if (!e.target.closest('.tour-card')) closeTour(); });
+  $('tourOk').onclick = closeTour;
+  $('btnTourAgain').onclick = () => { closeHelp(); if (S()) showTour(); };
 
   function syncLayout() {
     const y = S().style;
@@ -3622,7 +4029,7 @@
   }
   App.on(what => {
     if (what === 'storage') return;
-    if (what === 'empty') { document.body.classList.remove('gallery-mode'); pcSeen.clear(); $('emptyState').classList.remove('hidden'); $('sections').classList.add('hidden'); toolNav.classList.add('hidden'); $('coach').classList.add('hidden'); $('figStatusFoot')?.classList.add('hidden'); $('preview').innerHTML=''; $('figEmpty').classList.remove('hidden'); $('levelBar').classList.add('hidden'); App.curStep=1; G.View.draw(); offerDraft();return; }
+    if (what === 'empty') { document.body.classList.remove('gallery-mode'); pcSeen.clear(); $('emptyState').classList.remove('hidden'); $('sections').classList.add('hidden'); toolNav.classList.add('hidden'); $('coach').classList.add('hidden'); $('figStatusFoot')?.classList.add('hidden'); $('figureToolbar')?.classList.add('hidden'); $('figSize').textContent=''; $('preview').innerHTML=''; $('figEmpty').classList.remove('hidden'); $('levelBar').classList.add('hidden'); App.curStep=1; G.View.draw(); offerDraft();return; }
     if (!S()) return;
     if (what === 'loaded') {
       openSteps.clear(); openSteps.add(S().step); App.stepsStarted=true;
@@ -3698,13 +4105,19 @@
    * user reads on screen and what lands in the supplement cannot drift apart. */
   const qName = r => (r && r.name) || '?';
   const qVol = v => !v ? '' : (v.volume == null ? '' : v.quantifiable ? v.volume.toFixed(2) : 'n/q');
-  const qDenomLabel = (blk, x) => {
+  const qDenomLabel = (blk, x, localized) => {
     const s = blk.settings;
-    if (s.method === 'control') { const control = App.row(x.control); return control ? qName(control) : 'loading control'; }
-    if (s.method === 'total') return 'total protein';
-    if (s.method === 'sum') return 'lane sum';
+    if (s.method === 'control') { const control = App.row(x.control); return control ? qName(control) : localized ? L('内参', 'loading control') : 'loading control'; }
+    if (s.method === 'total') return localized ? L('总蛋白', 'total protein') : 'total protein';
+    if (s.method === 'sum') return localized ? L('各道之和', 'lane sum') : 'lane sum';
     return '';
   };
+  /* settings as exported: ROI reviewed flags follow the same row config the table and JSON rows use */
+  function qExportSettings(blocks) {
+    const rows = new Map(blocks.flatMap(blk => blk.rows.map(x => [x.row.id, x])));
+    const settings = App.quantSettings();
+    return { ...settings, rois: Object.fromEntries(Object.entries(settings.rois || {}).map(([id, roi]) => [id, rows.has(id) ? rows.get(id).roi : roi])) };
+  }
   const qLaneNames = blk => blk.lanes.map(j => (App.columnData(blk.id).lanes[j - 1] || {}).name || 'lane ' + j);
   const qMembrane = x => (x.blot ? App.blotNameEn(x.blot) : '?');
   const qExpo = x => (x.rec ? App.expoLabel(x.rec) : '');
@@ -3718,6 +4131,14 @@
       'control not quantifiable': L('对应内参泳道不可定量', 'Corresponding control lane not quantifiable'),
       'control non-positive': L('对应内参信号不大于零', 'Corresponding control signal is not positive'),
       'missing or invalid loading control': L('未选择有效内参', 'No valid loading control selected'),
+      'control-hidden': L('所选内参行已隐藏', 'Chosen loading-control row is hidden'),
+      'control-missing': L('所选内参行不在成图中', 'Chosen loading-control row is not in this figure'),
+      'missing total protein': L('尚未选择有效的总蛋白图', 'No usable total-protein picture selected'),
+      'missing total-protein lane': L('总蛋白图缺少对应泳道', 'Corresponding total-protein lane missing'),
+      'total saturated': L('对应总蛋白泳道过曝', 'Corresponding total-protein lane saturated'),
+      'total-protein lane not quantifiable': L('对应总蛋白泳道不可定量', 'Corresponding total-protein lane not quantifiable'),
+      'total-protein lane non-positive': L('对应总蛋白泳道信号不大于零', 'Corresponding total-protein lane is not positive'),
+      'invalid lane sum': L('本行各道总和无效', 'Lane sum is not valid'),
       'reference group saturated': L('对照组所有泳道均过曝（默认不计入均值）', 'All reference-group lanes are saturated (excluded from mean by default)'),
       'invalid reference group': L('对照组均值无效', 'Invalid reference-group mean')
     };
@@ -3733,6 +4154,10 @@
       case 'reference-invalid': return en ? `${nm}: the reference group is missing, overlapping or has no positive mean; no relative values are reported.` : `${nm}：对照组已改变、分组重叠或均值无效，不生成相对倍数。`;
       case 'reference-saturated': return en ? `${nm}: all lanes in the selected reference group are saturated and excluded from the reference-group mean by default; switch to a shorter exposure or tick "Include saturated lanes in group mean / SD".` : `${nm}：所选对照组的全部泳道均过曝（默认不计入对照组均值）；请改用更短曝光，或在左侧勾选“分组均值 / SD 计入过曝泳道”。`;
       case 'control-missing': return en ? 'The chosen control row is not part of this figure.' : '指定的内参行不在当前成图里。';
+      case 'control-hidden': return en ? 'The chosen loading-control row is hidden, so no ratios are reported. Show that row or choose another control.' : '所选内参行已隐藏，因此不给比值；请显示该行或改选其他内参。';
+      case 'weak-total': return en
+        ? `${nm}: the total-protein signal in lane ${w.lane + 1}${w.snr != null ? ` (SNR ${Number(w.snr).toFixed(1)})` : ''} is very weak and is used as the denominator. Normalising by a weak total raises the CV — use a stronger stain or a loading control.`
+        : `${nm}：第 ${w.lane + 1} 道的总蛋白信号${w.snr != null ? `（SNR ${Number(w.snr).toFixed(1)}）` : ''}很弱，仍被用作分母。用弱总蛋白归一化会抬高 CV，请换取更清楚的染色图或改用内参。`;
       case 'no-total': return en ? 'No total-protein picture is chosen, so no ratios are reported.' : '还没有选择总蛋白图，因此不给比值。';
       case 'total-not-stain': return en ? 'A total-protein signal could not be prepared from the chosen picture. Check its source and band polarity.'
         : '无法从所选图建立总蛋白信号，请核对来源与条带极性。';
@@ -3772,7 +4197,10 @@
     const lines = [], detail = [], norm = [], lins = [], points = [], cond = [], warns = [];
     blocks.forEach((blk, bi) => {
       const st = App.columnData(blk.id), names = qLaneNames(blk), s = blk.settings;
-      if (blocks.length > 1) lines.push(['layout column', blk.id, (blk.column && blk.column.title) || '']);
+      if (blocks.length > 1) {
+        const colLbl = qColLabel(blk, bi), colTitle = (blk.column && blk.column.title) || '';
+        lines.push(['layout column', colLbl, colTitle.trim() && colTitle.trim() !== colLbl ? colTitle : '']);
+      }
       lines.push(['protein', 'membrane', 'exposure'].concat(names));
       blk.rows.forEach(x => lines.push([qName(x.row), qMembrane(x), qExpo(x)].concat(x.d.map(qVol))));
       blk.rows.forEach(x => {
@@ -3830,7 +4258,7 @@
     lines.push(['protein', 'membrane', 'mode', 'lane', 'image', 'x', 'x_unit', 'volume']);
     lines.push(...points);
     lines.push([]);
-    lines.push(['# analysis settings', JSON.stringify(App.quantSettings())]);
+    lines.push(['# analysis settings', JSON.stringify(qExportSettings(blocks))]);
     lines.push(['# include_saturated_in_stats', App.quantSettings().includeSaturatedInStats ? 'true' : 'false']);
     lines.push(['# exposure-time check', App.quantSettings().exposureCheck ? 'requested' : 'not performed']);
     lines.push(['# sample unit', App.quantSettings().sampleUnit, 'descriptive n counts measured lanes, not automatically biological replicates']);
@@ -3847,7 +4275,7 @@
     }
     lines.push(['Volumes = sum of (signal - local background) over the band, on the exposure shown in the figure.']);
     lines.push(['Fixed mode: one width/height template per protein, in source pixels; signal = raw_sum - area_px * local median background. The background uses two recorded strips with shared direction, gap and width. Fixed ROI samples use a 1 px grid; no zero clamp or automatic background fallback. Advanced adaptive mode uses the 35% peak-profile width with historical flank/fallback background.']);
-    lines.push(['Saturated or low-SNR measurements are reported at their recorded source-pixel values and flagged in warning_flags (target_saturated, background_saturated, control_saturated, total_saturated, sum_saturated, weak_signal). By default saturated lanes are excluded from group means/SD and reference-group means unless include_saturated_in_stats is true; linearity checks strictly exclude saturated points. n/q = invalid, outside, overlapping or unavailable ROI/background.']);
+    lines.push(['Saturated or low-SNR measurements are reported at their recorded source-pixel values and flagged in warning_flags (target_saturated, background_saturated, control_saturated, total_saturated, sum_saturated, weak_signal, control_weak, total_weak). By default saturated lanes are excluded from group means/SD and reference-group means unless include_saturated_in_stats is true; linearity checks strictly exclude saturated points. n/q = invalid, outside, overlapping or unavailable ROI/background.']);
     lines.push(['source_grade display-8bit = the source carries only 8 bits per channel (an 8-bit acquisition or export); use these volumes only as relative values within one membrane.']);
     lines.push(['Normalised values are target/control ratios. Optional relative expression divides by the positive mean of the explicitly selected reference group, never by the first lane automatically. Normalisation does not validate a saturated or non-proportional signal.']);
     lines.push(['No p-values are reported: n, mean, SD and CV are given so the statistics can be done in the analysis software, where the design is known.']);
@@ -3860,7 +4288,7 @@
       software: 'BlotFigure ' + App.VERSION,
       generatedAt: new Date().toISOString(),
       method: s.method,
-      settings: s,
+      settings: qExportSettings(blocks),
       sampleUnit: s.sampleUnit,
       includeSaturatedInStats: s.includeSaturatedInStats,
       controlScope: s.controlScope,
@@ -3992,7 +4420,12 @@
     syncPieceSplitInputs,
     syncBoxFloatBar,
     openUnifyHeightPopover,
-    piecesChanged: () => { $('stPieces').textContent = L('已修改：切换步骤时保存', 'Changed: saved when switching tools'); } };
+    piecesChanged: () => { $('stPieces').textContent = L('已修改：切换步骤时保存', 'Changed: saved when switching tools'); },
+    piecesReset: () => {
+      const st = S(); if (!st) return;
+      const nAll = (st.blots || []).reduce((n, b) => n + (b.pieces || []).length, 0);
+      $('stPieces').textContent = L(`${nAll} 条膜条`, pl(nAll, 'strip'));
+    } };
 
   const qs = new URLSearchParams(location.search);
   const scripted = !!(qs.get('demo') === '1' || qs.get('srcdir') || qs.get('demomove'));

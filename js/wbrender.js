@@ -229,6 +229,7 @@
       }
       const hit = P ? `<rect x="${f(Math.min(x0, x0 + dir * t.w))}" y="${f(t.y - apt * 0.7)}" width="${f(t.w)}" height="${f(apt * 1.4)}" fill="transparent"/>` : '';
       els.push(ed(`data-edit="arrow" data-k="${t.k}"`, hit + `<g fill="${FT.color(t.a.color)}">${g}</g>`));
+      grow(Math.min(x0, x0 + dir * t.w), t.y - apt * 1.02, Math.max(x0, x0 + dir * t.w), t.y + apt * 0.82);
     });
     if (arrowW.right) maxRight = Math.max(maxRight, 2 + scaleOn(true) + arrowW.right);
     if (arrowW.left) maxLeft = Math.max(maxLeft, 2 + scaleOn(false) + arrowW.left);
@@ -247,9 +248,12 @@
           `Rows "${n.row.name}" and "${nx.row.name}" are too thin, so their protein names overlap: use a smaller font size for protein names, a larger row gap or taller boxes`));
       }
       if (n.hint) {
-        els.push(text(n.hint, x, n.y + np * 1.35, np * 0.8, anchor, ph));
-        const w = off + measure(n.hint, np * 0.8);
+        const hs = np * 0.8, hy = n.y + np * 1.35, hm = FT.metrics(n.hint, hs, family, false, false);
+        els.push(text(n.hint, x, hy, hs, anchor, ph));
+        const w = off + measure(n.hint, hs);
         if (nameLeft) maxLeft = Math.max(maxLeft, w); else maxRight = Math.max(maxRight, w);
+        // an unnamed last row's hint sits below its centre: include it in the viewBox so it is never clipped
+        grow(anchor === 'end' ? x - hm.right : x + hm.left, hy - hm.ascent, anchor === 'end' ? x - hm.left : x + hm.right, hy + hm.descent);
       }
     });
     /* side brackets (as GelFigure's), outermost on their side: over rows (IP / Input) or part of one (a smear).

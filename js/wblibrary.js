@@ -108,11 +108,32 @@
   }));
   App.dropDraft = async () => {clearTimeout(App.draftTimer);const m=await App.peekDraft();if(m)await App.deleteHistory(legacyId(m));};
   const PRESETS='blotfig.parameterPresets', DEFAULT_PRESET='blotfig.defaultPresetId';
-  App.presets=()=>{try{return JSON.parse(G.PrefStorage.getItem(PRESETS)||'[]');}catch(e){return[];}};
-  App.defaultPresetId=()=>{const pid=G.PrefStorage.getItem(DEFAULT_PRESET)||'';return pid&&App.presets().some(p=>p.id===pid)?pid:null;};
+  App.presets=()=>{try{const a=JSON.parse(G.PrefStorage.getItem(PRESETS)||'[]');return Array.isArray(a)?a:[];}catch(e){return[];}};
+  App.validatePreset=p=>{
+    if(!p||typeof p!=='object'||Array.isArray(p))return L('预设内容不完整，请重新导入或保存。','This preset is incomplete. Import or save it again.');
+    if(typeof p.name!=='string'||!p.name.trim())return L('预设缺少名称。','This preset has no name.');
+    if(!p.style||typeof p.style!=='object'||Array.isArray(p.style))return L('预设缺少排版参数。','This preset has no layout settings.');
+    const st=p.style;
+    if(st.fontPt!=null&&(!Number.isFinite(+st.fontPt)||+st.fontPt<4||+st.fontPt>14))return L('预设里的字号不在 4–14 pt 范围内。','The preset font size must be between 4 and 14 pt.');
+    if(st.mmPerLane!=null&&(!Number.isFinite(+st.mmPerLane)||+st.mmPerLane<2||+st.mmPerLane>15))return L('预设里的每道宽度不在 2–15 mm 范围内。','The preset lane width must be between 2 and 15 mm.');
+    if(st.dpi!=null&&![300,600,1200].includes(+st.dpi))return L('预设里的导出分辨率无效。','The preset export DPI is invalid.');
+    if(st.fontFamily!=null&&typeof st.fontFamily!=='string')return L('预设里的字体无效。','The preset font is invalid.');
+    if(p.ladderId!=null&&typeof p.ladderId!=='string')return L('预设里的 Marker 型号无效。','The preset Marker model is invalid.');
+    if(p.ladders!=null&&!Array.isArray(p.ladders))return L('预设里的自定义 Marker 无效。','The preset custom Marker is invalid.');
+    for(const l of (Array.isArray(p.ladders)?p.ladders:[])){
+      if(!l||typeof l!=='object'||typeof l.id!=='string'||!l.id||l.custom!==true||!Array.isArray(l.sizes)||!l.sizes.length)return L('预设里的自定义 Marker 定义不完整。','A custom Marker in the preset is incomplete.');
+      try{const ss=G.ProteinLadders.parseSizes(l.sizes.map(String).join(' '));if(!ss.length||ss.length!==l.sizes.length)throw 0;}catch(e){return L('预设里的自定义 Marker 分子量列表无效。','A custom Marker in the preset has an invalid band list.');}
+    }
+    return null;
+  };
+  App.defaultPresetId=()=>{const pid=G.PrefStorage.getItem(DEFAULT_PRESET)||'',p=pid?App.presets().find(x=>x.id===pid):null;return p&&!App.validatePreset(p)?pid:null;};
   App.defaultPreset=()=>{const pid=App.defaultPresetId();return pid?App.presets().find(p=>p.id===pid)||null:null;};
   App.setDefaultPreset=pid=>{
-    if(pid&&App.presets().some(p=>p.id===pid))G.PrefStorage.setItem(DEFAULT_PRESET,pid);
+    if(pid){
+      const p=App.presets().find(x=>x.id===pid);if(!p)return null;
+      const err=App.validatePreset(p);if(err)throw new Error(err);
+      G.PrefStorage.setItem(DEFAULT_PRESET,pid);
+    }
     else G.PrefStorage.removeItem(DEFAULT_PRESET);
     App.emit('preset');return App.defaultPreset();
   };
@@ -131,13 +152,22 @@
     if(spec?.makeDefault)App.setDefaultPreset(preset.id);else App.emit('preset');
     return preset;
   };
-  App.applyPreset=p=>{if(!App.S||!p)return;const ids=G.ProteinLadders.importDefinitions(p.ladders||[]),ladderId=ids.get(p.ladderId)||p.ladderId;App.S.style={...App.defaultStyle(),...clone(p.style)};if('defaultLaneCount' in p)App.setDefaultLaneCount(p.defaultLaneCount);if(ladderId&&G.ProteinLadders.get(ladderId))App.S.blots.forEach(b=>App.setLadder(b,ladderId));App.commit();};
+  App.applyPreset=p=>{
+    if(!App.S||!p)return;
+    const err=App.validatePreset(p);if(err)throw new Error(err);
+    const ids=G.ProteinLadders.importDefinitions(p.ladders||[]),ladderId=ids.get(p.ladderId)||p.ladderId;
+    App.S.style={...App.defaultStyle(),...clone(p.style)};
+    if('defaultLaneCount' in p)App.setDefaultLaneCount(p.defaultLaneCount||null);
+    if(ladderId&&G.ProteinLadders.get(ladderId))App.S.blots.forEach(b=>App.setLadder(b,ladderId));
+    App.commit();
+  };
   App.applyDefaultPresetOnCreate=()=>{
     const p=App.defaultPreset();if(!p||!App.S)return false;
+    const err=App.validatePreset(p);if(err){G.PrefStorage.removeItem(DEFAULT_PRESET);App.emit('preset');return false;}
     const ids=G.ProteinLadders.importDefinitions(p.ladders||[]),ladderId=ids.get(p.ladderId)||p.ladderId;
     App.S.style={...App.defaultStyle(),...clone(p.style||{})};
     if(p.defaultLaneCount)App.setDefaultLaneCount(p.defaultLaneCount);
-    if(ladderId&&G.ProteinLadders.get(ladderId))App.S.blots.forEach(b=>App.setLadder(b,ladderId));
+    if(ladderId&&G.ProteinLadders.get(ladderId))App.S.blots.forEach(b=>{if(!b.ladderId)App.setLadder(b,ladderId);});
     return true;
   };
   App.deletePreset=pid=>{
@@ -155,8 +185,9 @@
     if(touched){G.PrefStorage.setItem(PRESETS,JSON.stringify(list));App.emit('preset');}
     if(App.prefLadder===lid){App.prefLadder=null;G.PrefStorage.removeItem('blotfig.ladder');}
     if(App.S){
+      const fallback=G.ProteinLadders.favorites().find(fid=>fid!==lid&&G.ProteinLadders.get(fid))||G.ProteinLadders.all().find(l=>!l.custom)?.id||null;
       let sTouched=false;
-      App.S.blots.forEach(b=>{if(b.ladderId===lid){b.ladderId=null;sTouched=true;}});
+      App.S.blots.forEach(b=>{if(b.ladderId===lid){b.ladderId=fallback;sTouched=true;}});
       if(sTouched)App.commit();
     }
   };

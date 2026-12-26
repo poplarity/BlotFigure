@@ -293,6 +293,8 @@
    * without writing back, selections that no longer exist cleared; pictures are resampled again where the
    * restored state aligns them differently */
   function swapState(json) {
+    const prevStep = App.S ? App.S.step : 1;
+    const prevCur = App.curStep;
     App.selectedBoxes.clear();
     if (App.onSwap) App.onSwap();
     App.S = JSON.parse(json);
@@ -300,7 +302,11 @@
     App.syncImages();
     App.selLane = null; App.selMark = null;
     if (App.selRow && !App.row(App.selRow)) { App.selRow = null; App.selSeg = null; }
-    App.syncPieces(); App.syncAlign(); App.saveDraftSoon(); App.emit('change');
+    App.syncPieces(); App.syncAlign(); App.saveDraftSoon();
+    if (App.curStep > App.S.step) App.curStep = App.S.step;
+    else if (prevStep < App.S.step && App.curStep === prevStep) App.curStep = App.S.step;
+    if (App.curStep !== prevCur && App.onStepSwapped) App.onStepSwapped(App.curStep);
+    App.emit('change');
   }
   App.undo = () => { if (App.hist.length < 2) return; App.future.push(App.hist.pop()); swapState(App.hist[App.hist.length - 1]); };
   App.redo = () => { if (!App.future.length) return; const s = App.future.pop(); App.hist.push(s); swapState(s); };
@@ -503,29 +509,46 @@
 
   App.addFiles = async function (files) {
     await G.ProteinLadders.ready;
-    files = [...files].filter(f => /\.(tiff?|png|jpe?g|bmp)$/i.test(f.name));
-    if (!files.length) return 0;
-    const first = !App.S;
-    if (first) { App.S = newState(); App.projectId = uid('project'); App.projectName = files[0].name.replace(/\.[^.]+$/, ''); }
-    busy(true, L(`读取图片 0/${files.length}…`, `Reading pictures 0/${files.length}…`));
+    const all=[...files];
+    const isPic=f=>/\.(tiff?|png|jpe?g|bmp)$/i.test(f.name||'');
+    const filesOk=all.filter(isPic), ignored=all.filter(f=>!isPic(f));
+    if (!filesOk.length) {
+      if (all.length) G.UI?.toast?.(L('这些文件不是支持的图片（可用 TIFF / PNG / JPEG / BMP）。','These files are not supported pictures (use TIFF / PNG / JPEG / BMP).'),5000);
+      return 0;
+    }
+    const first = !App.S, prevS = App.S;
+    busy(true, L(`读取图片 0/${filesOk.length}…`, `Reading pictures 0/${filesOk.length}…`));
     await tick();
+    let committed=false;
     try {
-      const recs = [];
+      const recs = [], failed = [];
       App.loadWarnings = [];
-      for (const f of files) {
+      for (const f of filesOk) {
         // {name, buffer} = already-read bytes (demo / tests); the format told by the bytes, not the name
-        const buf = f.buffer || await f.arrayBuffer();
-        const d = await G.TIFF.decodeBuffer(buf, f.name);
-        App.loadWarnings.push(...(d.warnings || []));
-        // (tests: the membrane as if moved by a known transform before this picture)
-        // (what comes into view is background: the tray of a white-light photo, an exposure's own background)
-        const mv = App.devMove && App.devMove[f.name];
-        if (mv) { const im = { w: d.width, h: d.height, data: d.data }; d.data = WB.regWarp(im, WB.regInverse(mv), [], G.Engine.percentiles(d.data, [WB.classify(im, { name: f.name, spp: d.spp }) === 'marker' ? 3 : 50], 97)[0]); }
-        // (src: the file itself, read again when the project is saved)
-        recs.push({ id: f.id || uid('i'), name: f.name, img: { w: d.width, h: d.height, data: d.data }, spp: d.spp, bits: d.bits, src: f,
-          sha256: await App.sha256(buf), bytes: buf.byteLength, dpi: d.dpi || 0 });
-        busy(true, L(`读取图片 ${recs.length}/${files.length}…`, `Reading pictures ${recs.length}/${files.length}…`)); await tick();
+        try {
+          const buf = f.buffer || await f.arrayBuffer();
+          const d = await G.TIFF.decodeBuffer(buf, f.name);
+          App.loadWarnings.push(...(d.warnings || []));
+          // (tests: the membrane as if moved by a known transform before this picture)
+          // (what comes into view is background: the tray of a white-light photo, an exposure's own background)
+          const mv = App.devMove && App.devMove[f.name];
+          if (mv) { const im = { w: d.width, h: d.height, data: d.data }; d.data = WB.regWarp(im, WB.regInverse(mv), [], G.Engine.percentiles(d.data, [WB.classify(im, { name: f.name, spp: d.spp }) === 'marker' ? 3 : 50], 97)[0]); }
+          // (src: the file itself, read again when the project is saved)
+          recs.push({ id: f.id || uid('i'), name: f.name, img: { w: d.width, h: d.height, data: d.data }, spp: d.spp, bits: d.bits, src: f,
+            sha256: await App.sha256(buf), bytes: buf.byteLength, dpi: d.dpi || 0 });
+          busy(true, L(`读取图片 ${recs.length}/${filesOk.length}…`, `Reading pictures ${recs.length}/${filesOk.length}…`)); await tick();
+        } catch (err) {
+          console.warn('Skipped unreadable picture:', f.name, err);
+          failed.push(f.name);
+        }
       }
+      if (!recs.length) {
+        const names=(failed.length?failed:filesOk.map(f=>f.name)).join(L('、',', '));
+        G.UI?.toast?.(L(`没有图片能读出来（${names}）：文件可能已损坏，或不是图片格式。`,'None of these pictures could be read ('+names+'): the files may be damaged or not pictures.'),6500);
+        return 0;
+      }
+      // Only create the project once at least one picture decoded, so a failed first import leaves no ghost project.
+      if (first) { App.S = newState(); App.projectId = uid('project'); App.projectName = recs[0].name.replace(/\.[^.]+$/, ''); }
       busy(true, L('识别曝光图与 Marker 图…', 'Identifying exposures and marker pictures…')); await tick();
       recs.forEach(r => { r.kind = WB.classify(r.img, { name: r.name, spp: r.spp }); r.exposure = WB.exposureFromName(r.name); });
       matchSizes(recs);
@@ -573,12 +596,20 @@
       App.refreshChoices(true);
       App.hist = first ? [] : App.hist;
       App.commit();
+      committed=true;
       App.initial = JSON.stringify(App.S);     // (reset to import: as the pictures were just loaded)
       App.initialAsOpened = false;
       App.emit('loaded');
+      const skipped = failed.concat(ignored.map(f=>f.name||L('未命名文件','unnamed file')));
+      if (skipped.length) G.UI?.toast?.(L(`已跳过 ${skipped.length} 个无法读取或不是图片的文件：${skipped.join('、')}`, `Skipped ${skipped.length} unreadable or unsupported file${skipped.length===1?'':'s'}: ${skipped.join(', ')}`), 6000);
       return recs.length;
     } catch (e) {
-      console.error(e); alert(L('读取失败：', 'Could not read the pictures: ') + e.message);
+      console.error(e);
+      if (first && prevS === null && !committed) {
+        // Do not leave an empty ghost project behind if something failed after decoding.
+        App.S = null; App.images.clear(); App.projectId = null; App.projectName = ''; App.emit('empty');
+      }
+      G.UI?.toast?.(L('读取图片时出错，没有载入这些图片。请检查文件后再试。','Could not read these pictures. Check the files and try again.'), 6000);
       return 0;
     } finally { busy(false); }
   };
@@ -1139,6 +1170,7 @@
   }
   App.initManualPieceSplit = function (b, pc) {
     if (!b || !pc) return null;
+    if (!App.blotSplitActive(b)) return App.effectivePieceSplit(b, pc);
     const peers = App.step2Pieces(b).filter(q => q.id !== pc.id);
     const splitPeers = peers.filter(q => App.effectivePieceSplit(b, q).dividers.length > 0);
     if (splitPeers.length) {
@@ -1155,20 +1187,17 @@
       }
       if (bestSpec) return App.setPieceSplit(b, pc, bestSpec, { skipMirror: true });
     }
-    if (App.blotSplitActive(b)) {
-      let bestCol = 1, bestOv = 0;
-      for (const ref of peers) {
-        const sp = App.effectivePieceSplit(b, ref);
-        if (sp.dividers.length) continue;
-        const rx = xRange(ref), px = xRange(pc);
-        const ov = Math.min(rx[1], px[1]) - Math.max(rx[0], px[0]);
-        if (ov > bestOv && ov >= 0.25 * Math.min(rx[1] - rx[0], px[1] - px[0])) {
-          bestOv = ov; bestCol = sp.segments[0]?.col || 1;
-        }
+    let bestCol = 1, bestOv = 0;
+    for (const ref of peers) {
+      const sp = App.effectivePieceSplit(b, ref);
+      if (sp.dividers.length) continue;
+      const rx = xRange(ref), px = xRange(pc);
+      const ov = Math.min(rx[1], px[1]) - Math.max(rx[0], px[0]);
+      if (ov > bestOv && ov >= 0.25 * Math.min(rx[1] - rx[0], px[1] - px[0])) {
+        bestOv = ov; bestCol = sp.segments[0]?.col || 1;
       }
-      return App.setPieceSplit(b, pc, { dividers: [], segments: [{ col: bestCol, lanes: null }] }, { skipMirror: true });
     }
-    return App.setPieceSplit(b, pc, { dividers: [], segments: [{ col: 1, lanes: null }] }, { skipMirror: true });
+    return App.setPieceSplit(b, pc, { dividers: [], segments: [{ col: bestCol, lanes: null }] }, { skipMirror: true });
   };
   // Project source strip's dividers & segment columns by true image-space lane axis onto other strips in the same group.
   // Short already-cut strips (e.g. T-shaped top-left / top-right strips) that lie entirely inside one segment automatically
@@ -1275,6 +1304,19 @@
     } else if (wasAutoOnly && (Object.hasOwn(patch, 'leftLaneCount') || Object.hasOwn(patch, 'rightLaneCount'))) {
       b.dividerFrac = null;
     }
+    // Typing a lane count while the divider was dragged so close to an edge that one side cannot hold even
+    // one lane: that pinned position is unusable, so let the typed counts place the divider again (peers follow).
+    if ((Object.hasOwn(patch, 'leftLaneCount') || Object.hasOwn(patch, 'rightLaneCount')) && pcs.length && Number.isFinite(b.dividerFrac)) {
+      const pinPc = (patch.pieceId && App.step2Piece(b, patch.pieceId)) || App.activeStep2Piece(b);
+      if (pinPc) {
+        const pw = Math.max(1, pinPc.w || 0), pp = pinPc.pitch > 0 ? pinPc.pitch : Math.max(20, pw / 10);
+        const minExtent = pp * 1.08, fpin = b.dividerFrac;
+        if (fpin * pw < minExtent || (1 - fpin) * pw < minExtent) {
+          b.dividerFrac = null;
+          if (!Object.hasOwn(patch, 'leftLaneCount')) b.dividerLane = null;
+        }
+      }
+    }
     if (patch.mode === 'split' && !Object.hasOwn(patch, 'dividerLane') && !b.dividerLane && !b.dividerFrac) {
       const base = b.leftLaneCount || (App.S && App.S.defaultLaneCount) || 4;
       b.dividerLane = base + 1;
@@ -1354,9 +1396,18 @@
     return splitCount;
   };
   App.autoDetectBlotSplits = function (b) {
-    if (!b) return { splitStrips: 0, totalCols: 1 };
+    if (!b) return { splitStrips: 0, totalCols: 1, found: 0 };
     const pending = b.id === App.viewBlot && App.mode === 'pieces' && G.View?.piecesDirty?.() ? G.View.piecesEnd(true) : null;
     if (pending) App.setPieces(b, pending);
+    const splitKeys = ['splitCustomized', 'autoDetectedSplit', 'dividers', 'segments', 'targetColumn', 'expectedLanes'];
+    const snapSplit = pc => { const o = {}; splitKeys.forEach(k => { if (pc[k] !== undefined) o[k] = JSON.parse(JSON.stringify(pc[k])); }); return o; };
+    const restoreSplit = (pc, src) => { if (!src) return; splitKeys.forEach(k => { if (src[k] !== undefined) pc[k] = JSON.parse(JSON.stringify(src[k])); else delete pc[k]; }); };
+    const snapB = { splitUserTouched: b.splitUserTouched, autoSplitApplied: b.autoSplitApplied, dividerMode: b.dividerMode, dividerLane: b.dividerLane, dividerFrac: b.dividerFrac, leftLaneCount: b.leftLaneCount, rightLaneCount: b.rightLaneCount, laneCountAtDetection: b.laneCountAtDetection, leftLaneCountAtDetection: b.leftLaneCountAtDetection, rightLaneCountAtDetection: b.rightLaneCountAtDetection };
+    const snapPieces = new Map((b.pieces || []).map(p => [p.id, snapSplit(p)]));
+    const snapUser = (b.userStrips || []).map(p => ({ id: p.id, sp: snapSplit(p) }));
+    const hadExisting = !!(b.dividerMode === 'split' || b.dividerLane || b.dividerFrac != null || b.leftLaneCount || b.rightLaneCount
+      || (b.pieces || []).some(pc => (pc.dividers || []).length > 0 || (pc.segments || []).some(s => (s.col || 1) > 1))
+      || (b.userStrips || []).some(pc => (pc.dividers || []).length > 0));
     delete b.splitUserTouched;
     delete b.autoSplitApplied;
     b.dividerMode = 'continuous';
@@ -1377,15 +1428,31 @@
     if (!splitStrips && A && A.autoPieceSplits) {
       splitStrips = App.applyAutoPieceSplits(b, A.autoPieceSplits);
     }
+    // Auto-detection that finds no divider must not silently wipe the user's manual split layout: put it back.
+    if (!splitStrips && hadExisting) {
+      Object.assign(b, snapB);
+      (b.pieces || []).forEach((pc, idx) => {
+        const src = snapPieces.get(pc.id) || (snapPieces.size === (b.pieces || []).length ? [...snapPieces.values()][idx] : null);
+        if (src) restoreSplit(pc, src);
+      });
+      (b.userStrips || []).forEach((p, idx) => { if (snapUser[idx] && snapUser[idx].id === p.id) restoreSplit(p, snapUser[idx].sp); });
+      App.analyze(b);
+      const kept = (b.pieces || []).filter(pc => { const sp = App.effectivePieceSplit(b, pc); return sp.dividers.length > 0 || sp.segments.some(s => (s.col || 1) > 1); }).length;
+      const maxCol = Math.max(1, ...(b.pieces || []).flatMap(pc => App.effectivePieceSplit(b, pc).segments.map(s => s.col || 1)));
+      if (kept > 0) {
+        if (b.id === App.viewBlot && App.mode === 'pieces') G.View?.piecesStart?.();
+        return { splitStrips: kept, totalCols: maxCol, found: 0, keptManual: true };
+      }
+    }
     if (b.userStrips) {
       b.pieces.forEach((pc, idx) => { if (b.userStrips[idx]) copyPieceSplitFields(pc, b.userStrips[idx]); });
       if (App.analysis[b.id]) App.analysis[b.id]._strips = JSON.stringify(b.userStrips || null);
     }
     if (b.id === App.viewBlot && App.mode === 'pieces') G.View?.piecesStart?.();
     const maxCol = Math.max(1, ...(b.pieces || []).flatMap(pc => App.effectivePieceSplit(b, pc).segments.map(s => s.col || 1)));
-    return { splitStrips, totalCols: maxCol };
+    return { splitStrips, totalCols: maxCol, found: splitStrips, keptManual: false };
   };
-  App.analyze = function (blot, _fromAutoRetry) {
+  App.analyze = function (blot, _fromAutoRetry, opt) {
     const ch = App.chemiOf(blot);
     if (blot.marker && (!blot.images.includes(blot.marker) || (App.images.get(blot.marker) || {}).kind !== 'marker')) blot.marker = null;
     if (!blot.marker) { const m = App.markersOf(blot)[0]; blot.marker = m ? m.id : null; }
@@ -1449,12 +1516,12 @@
     // relative exposure factors when file names did not say
     ch.forEach((r, k) => { r.factor = A.factors[k]; });
     // Automatically populate internal Marker dividers & T-shape column routing when the user hasn't manually overridden Step 2
-    if (!hadManualSplit && !blot.boxesReady && !App.S.rows.some(r => r.blot === blot.id) && A.autoPieceSplits) {
+    if (!hadManualSplit && (opt?.allowAutoSplits || (!blot.boxesReady && !App.S.rows.some(r => r.blot === blot.id))) && A.autoPieceSplits) {
       const anyExistingDiv = blot.pieces.some(p => (p.dividers || []).length > 0);
       if (!anyExistingDiv || isOutlinesOnly) {
         const applied = App.applyAutoPieceSplits(blot, A.autoPieceSplits);
         if (applied > 0 && !isOutlinesOnly && !pieceSplits && !_fromAutoRetry) {
-          return App.analyze(blot, true);
+          return App.analyze(blot, true, opt);
         }
       }
     }
@@ -1565,7 +1632,7 @@
     }
     const rows = App.S.rows.filter(r => r.blot === blot.id);
     const oldPcs = (blot.pieces || []).map(p => JSON.parse(JSON.stringify(p)));
-    App.analyze(blot);
+    App.analyze(blot, false, opt);
     if (!App.analysis[blot.id]) { App.S.rows = App.S.rows.filter(r => r.blot !== blot.id); return; }
     // (before the pieces are confirmed (step 3) there are no boxes yet)
     if ((!rows.length && !blot.boxesReady && App.S.step >= 3) || (opt && opt.fresh)) {
@@ -1585,10 +1652,18 @@
         const op = oldPcs.find(p => p.id === sg.piece);
         if (!op) return;
         const [mx, my] = WB.toImg(pFrame(op), (sg.x0 + sg.x1) / 2, sg.vc);
-        // (pieces set by hand: one taken away hands its boxes to the nearest one left)
-        let np = pcs.find(p => p.id === op.id) || (App.pieceAt(blot, mx, my, blot.userStrips ? Infinity : 0) || {}).pc;
-        // no piece there any more: the old one stays (its own marker bands; no automatic sizes)
-        if (!np) { np = Object.assign(JSON.parse(JSON.stringify(op)), { strip: -1 }); pcs.push(np); }
+        // (pieces set by hand: a box whose centre lies on another remaining strip re-homes to it even if its edges
+        // slightly overhang; boxes on a deleted strip go with that strip instead of floating outside the outlines)
+        let np = pcs.find(p => p.id === op.id);
+        if (!np && blot.userStrips) {
+          const hit = App.pieceAt(blot, mx, my, 0);
+          if (hit) np = hit.pc;
+          else return;
+        }
+        if (!np) {
+          // no piece there any more: the old one stays (its own marker bands; no automatic sizes)
+          np = Object.assign(JSON.parse(JSON.stringify(op)), { strip: -1 }); pcs.push(np);
+        }
         const at = (u, v) => carry(op, np, u, v), m = at((sg.x0 + sg.x1) / 2, sg.vc), du = m.u - (sg.x0 + sg.x1) / 2;
         const t = Object.assign({}, sg, { piece: np.id, vc: m.v, x0: sg.x0 + du, x1: sg.x1 + du, lanes: sg.lanes.map(l => ({ u: at(l.u, sg.vc).u, r: l.r })) });
         if (sg.cut) t.cut = { ...sg.cut, lanes: sg.cut.lanes.map(l => ({ u: at(l.u, sg.vc).u, r: l.r })) };
@@ -1608,6 +1683,20 @@
   /* the pieces of a membrane set by hand (moved, resized, turned, drawn, taken away): the analysis reads the
    * ladder in these from now on; the boxes stay where they are on the picture. null: found automatically again. */
   App.setPieces = function (blot, list) {
+    if (list === null) {
+      // Back to automatic strips: discard the manual divider, typed counts and the manual-split lock too, so a
+      // Marker divider detected automatically can come back.
+      delete blot.splitUserTouched; delete blot.autoSplitApplied;
+      blot.dividerMode = 'continuous'; blot.dividerLane = null; blot.dividerFrac = null; blot.leftLaneCount = null; blot.rightLaneCount = null;
+      delete blot.leftLaneCountAtDetection; delete blot.rightLaneCountAtDetection;
+      const clearSplit = pc => {
+        delete pc.splitCustomized; delete pc.autoDetectedSplit; delete pc.dividers; delete pc.segments;
+        delete pc.targetColumn; delete pc.expectedLanes;
+      };
+      (blot.pieces || []).forEach(clearSplit);
+      (blot.userStrips || []).forEach(clearSplit);
+    }
+    const segsBefore = App.S && blot ? App.S.rows.filter(r => r.blot === blot.id).reduce((n, r) => n + r.segs.length, 0) : 0;
     blot.userStrips = list ? list.map(p => {
       const entry = { id: p.id, cx: p.cx, cy: p.cy, angle: Math.round(p.angle * 100) / 100, w: p.w, h: p.h };
       const orig = App.piece(blot, p.id);
@@ -1620,8 +1709,12 @@
       }
       return entry;
     }) : null;
-    App.reanalyze(blot);
+    App.reanalyze(blot, list === null ? { allowAutoSplits: true } : undefined);
     App.syncAlign();          // (pieces aligned on their own are resampled over their new outline)
+    if (list) {
+      const segsAfter = App.S && App.S.rows ? App.S.rows.filter(r => r.blot === blot.id).reduce((n, r) => n + r.segs.length, 0) : segsBefore;
+      if (segsBefore > segsAfter) G.UI?.toast?.(L(`已移除随膜条删除的 ${segsBefore - segsAfter} 个蛋白框（Ctrl+Z 可撤销）`, `Removed ${segsBefore - segsAfter} protein box${segsBefore - segsAfter === 1 ? '' : 'es'} on the deleted strip (Ctrl+Z to undo)`), 4200);
+    }
     G.View?.onPiecesCommitted?.(blot);
   };
   // after undo / redo: a membrane whose pieces set by hand differ from what was analysed is analysed again
@@ -2777,7 +2870,7 @@
     const rois = { ...App.quantSettings().rois };
     if (patch == null) delete rois[rowId];
     else {
-      const next = { ...App.quantRoiConfig(row), ...patch };
+      const next = { ...App.quantRoiConfig(row), ...patch, signature: App.quantRoiSignature(row) };
       rois[rowId] = { ...App.quantRoiConfig(row, next), lanes: JSON.parse(JSON.stringify(next.lanes || {})), signature: App.quantRoiSignature(row) };
     }
     App.setQuant({ rois });
@@ -2826,6 +2919,8 @@
     const allChosenSet = new Set(!perColActive ? (chosen ? [chosen] : []) : Object.values(qs.columnControls).filter(Boolean));
     if (qs.roiMigration && rows.some(entry => entry.roi.mode === 'fixed' && !entry.roi.reviewed)) warn.push({ code: 'roi-method-updated' });
     const controlRow = App.row(chosen), controlColumn = controlRow ? App.rowColumn(controlRow) : null;
+    const hiddenControl = qs.method === 'control' && !!(controlRow && controlRow.hidden);
+    if (hiddenControl) warn.push({ code: 'control-hidden' });
     const controlMeasurements = controlColumn === columnId ? measured : controlColumn
       ? (measurements ? measurements.get(controlColumn) : quantMeasurements(controlColumn)) : null;
     const ctrl = controlMeasurements?.rows.find(candidate => candidate.row.id === chosen) || null;
@@ -2867,7 +2962,7 @@
       });
       x.controlSource = ctrl ? { row: ctrl.row.id, column: controlColumn, image: ctrl.source.image, exposureSeconds: ctrl.source.exposureSeconds,
         lanes: controlValues.map(entry => ({ lane: entry.lane, source: entry.source, measurement: entry.value })) } : null;
-      if (qs.method === 'control' && !ctrl) warn.push({ code: chosen ? 'control-missing' : 'no-control', row: x.row });
+      if (qs.method === 'control' && !ctrl && !hiddenControl) warn.push({ code: chosen ? 'control-missing' : 'no-control', row: x.row });
       if (qs.method === 'control' && ctrl && !x.isControl) x.denom = controlValues.map(entry => entry.value && entry.value.quantifiable && entry.value.volume > 0 ? entry.value.volume : null);
       else if (qs.method === 'total' && x.total) x.denom = x.total.map(v => (v && v.quantifiable && v.volume > 0 ? v.volume : null));
       else if (qs.method === 'sum') {
@@ -2881,23 +2976,25 @@
         if (v && v.quantifiable) {
           if (v.saturated) flags.push('target_saturated');
           if (v.bgSaturated) flags.push('background_saturated');
-          if (qs.method === 'control' && !x.isControl && controlValues[i].value && controlValues[i].value.quantifiable && (controlValues[i].value.saturated || controlValues[i].value.bgSaturated)) {
-            flags.push('control_saturated');
+          if (qs.method === 'control' && !x.isControl && controlValues[i].value && controlValues[i].value.quantifiable) {
+            if (controlValues[i].value.saturated || controlValues[i].value.bgSaturated) flags.push('control_saturated');
+            if ((controlValues[i].value.weak || controlValues[i].value.snr < 3) && !flags.includes('control_saturated')) flags.push('control_weak');
           }
-          if (qs.method === 'total' && x.total && x.total[i] && x.total[i].quantifiable && (x.total[i].saturated || x.total[i].bgSaturated)) {
-            flags.push('total_saturated');
+          if (qs.method === 'total' && x.total && x.total[i] && x.total[i].quantifiable) {
+            if (x.total[i].saturated || x.total[i].bgSaturated) flags.push('total_saturated');
+            if ((x.total[i].weak || x.total[i].snr < 3) && !flags.includes('total_saturated')) flags.push('total_weak');
           }
           if (sumHasSat && !flags.includes('target_saturated') && !flags.includes('background_saturated')) {
             flags.push('sum_saturated');
           }
-          if (!flags.length && (v.weak || v.snr < 3 || v.volume <= 0)) flags.push('weak_signal');
+          if (!flags.some(f => f.endsWith('_saturated')) && (v.weak || v.snr < 3 || v.volume <= 0)) flags.push('weak_signal');
         }
         return flags;
       });
       x.rawSaturated = x.d.map(v => !!(v && v.quantifiable && (v.saturated || v.bgSaturated)));
       x.rawWeak = x.d.map((v, i) => !!(v && v.quantifiable && !x.rawSaturated[i] && (v.weak || v.snr < 3 || v.volume <= 0)));
       x.laneSaturated = x.warningFlags.map(flags => flags.some(f => f.endsWith('_saturated')));
-      x.laneWeak = x.warningFlags.map(flags => flags.includes('weak_signal'));
+      x.laneWeak = x.warningFlags.map(flags => flags.some(f => f === 'weak_signal' || f.endsWith('_weak')));
       x.relative = x.norm;
       x.reference = null;
       if (referenceKey && x.norm) {
@@ -2912,11 +3009,27 @@
         x.relative = mean > 0 ? x.norm.map(value => value == null ? null : value / mean) : null;
         if (!x.relative) warn.push({ code: saturatedExcluded > 0 && !values.length ? 'reference-saturated' : 'reference-invalid', row: x.row });
       }
-      x.exclusions = x.d.map((value, index) => !value ? 'no source band' : !value.quantifiable ? (value.reason || (value.saturated ? 'saturated' : 'not quantifiable'))
-        : qs.method === 'control' && !x.isControl && ctrl && !x.denom[index] ? !controlValues[index].value ? 'missing control lane'
-          : !controlValues[index].value.quantifiable ? (controlValues[index].value.saturated ? 'control saturated' : 'control not quantifiable') : 'control non-positive'
-        : qs.method !== 'none' && !x.isControl && (!x.denom || !(x.denom[index] > 0)) ? 'missing or invalid loading control'
-        : referenceKey && !x.isControl && x.relative == null ? (x.reference && x.reference.saturatedExcluded > 0 && !x.reference.n ? 'reference group saturated' : 'invalid reference group') : null);
+      x.exclusions = x.d.map((value, index) => {
+        if (!value) return 'no source band';
+        if (!value.quantifiable) return value.reason || (value.saturated ? 'saturated' : 'not quantifiable');
+        if (!x.isControl && qs.method === 'control') {
+          if (!ctrl) return hiddenControl ? 'control-hidden' : chosen ? 'control-missing' : 'missing or invalid loading control';
+          const cv = controlValues[index];
+          if (!cv || !cv.value) return 'missing control lane';
+          if (!cv.value.quantifiable) return cv.value.saturated ? 'control saturated' : 'control not quantifiable';
+          if (!(x.denom && x.denom[index] > 0)) return 'control non-positive';
+        }
+        if (!x.isControl && qs.method === 'total') {
+          const tv = x.total && x.total[index];
+          if (!x.total) return 'missing total protein';
+          if (!tv) return 'missing total-protein lane';
+          if (!tv.quantifiable) return tv.saturated ? 'total saturated' : 'total-protein lane not quantifiable';
+          if (!(x.denom && x.denom[index] > 0)) return 'total-protein lane non-positive';
+        }
+        if (!x.isControl && qs.method === 'sum' && !(x.denom && x.denom[index] > 0)) return 'invalid lane sum';
+        if (!x.isControl && referenceKey && x.relative == null) return x.reference && x.reference.saturatedExcluded > 0 && !x.reference.n ? 'reference group saturated' : 'invalid reference group';
+        return null;
+      });
       const dispVals = (x.isControl || qs.method === 'none') ? x.d.map(v => v && v.quantifiable ? v.volume : null) : x.relative;
       const dispSat = (x.isControl || qs.method === 'none') ? x.rawSaturated : x.laneSaturated;
       x.includedInStats = dispVals ? dispVals.map((val, i) => val != null && (qs.includeSaturatedInStats || !dispSat[i])) : x.d.map(() => false);
@@ -2927,6 +3040,13 @@
       if (x.isControl || !x.denom) return;
       const top = Math.max(0, ...x.d.map(v => (v && v.quantifiable ? v.volume : 0)));
       x.denom.forEach((dv, i) => { if (dv != null && top > 0 && dv < top * 0.1) warn.push({ code: 'weak-control', row: x.row, lane: i, frac: dv / top }); });
+    });
+    // weak total-protein lanes are still used as denominators, but never silently
+    if (qs.method === 'total') rows.forEach(x => {
+      if (x.isControl || !x.total) return;
+      x.total.forEach((tv, i) => {
+        if (tv && tv.quantifiable && tv.volume > 0 && (tv.weak || tv.snr < 3)) warn.push({ code: 'weak-total', row: x.row, lane: i, snr: tv.snr, frac: x.d[i] && x.d[i].quantifiable && x.d[i].volume > 0 ? tv.volume / x.d[i].volume : null });
+      });
     });
     // 8-bit sources are comparable only within one membrane; the export says it per lane as well
     const seen8 = new Set();
@@ -3045,8 +3165,8 @@
     blotsUsed.forEach(bid => {
       const b = App.blot(bid);
       if (S.style.showMW && S.step >= 5 && !sized.has(bid)) {
-        warn.push(L(`${App.blotName(b)} 还没标 Marker，成图没有分子量：在第 4 步标出可见的 Marker 带（1 条也可以）（不需要的话在第 5 步"更多版式"里关掉"分子量刻度"）`,
-          `${App.blotName(b)} has no ladder marked yet, so the figure shows no molecular weights: in step 4, mark the visible marker bands (one is enough for a tick) (if you don't need them, turn off "MW ticks" under "More layout" in step 5)`));
+        warn.push(L(`${App.blotName(b)} 还没标 Marker，成图没有分子量：在第 4 步标出可见的 Marker 带（1 条也可以）（不需要的话在第 5 步"线条、间距与更多版式"里关掉"分子量刻度"）`,
+          `${App.blotName(b)} has no ladder marked yet, so the figure shows no molecular weights: in step 4, mark the visible marker bands (one is enough for a tick) (if you don't need them, turn off "MW ticks" under "Lines, spacing & more" in step 5)`));
       }
       (b.pieces || []).forEach(pc => {
         const ms = (pc.marks || []).filter(m => m.kda > 0).sort((p, q) => p.v - q.v);
@@ -3095,6 +3215,16 @@
     const ps = shownPitches();
     return ps.length ? Math.floor(Math.min(...ps) / (dpi || 300) * 25.4 * 2) / 2 : null;
   };
+  // Which shown part sets the narrowest source pitch. A zoom inset divides its lane pitch by the zoom
+  // factor, so it can limit effective resolution even when the underlying lane image has enough pixels.
+  App.dpiLimiter = function () {
+    const ps = shownPitches();
+    if (!ps.length) return null;
+    const pitch = Math.min(...ps);
+    const insets = (G.WBNotes?.insetInfo?.() || []).filter(i => i.pitch <= pitch + 1e-9);
+    const inset = insets.length ? insets.reduce((a, b) => b.zoom > a.zoom ? b : a) : null;
+    return { pitch, inset };
+  };
 
   /* ---------- pre-flight before export (as GelFigure): what a reviewer or a journal check would catch. Items
    * {level: 'block' | 'warn' | 'info', text, fix: {label, run, leave}}; leave: the fix needs the user (the dialog
@@ -3107,14 +3237,19 @@
     if (!vis.length) { add('block', L('成图里还没有蛋白行。', 'The figure has no protein rows yet.')); return out; }
     if (App.boundRows().length) add('warn', L('旧版合并的独立区域仍共用曝光和亮度，建议先解除绑定，再分别检查。', 'Independent regions combined by an older version still share exposure and levels. Detach and review them separately.'),
       { label: L('解除旧版绑定', 'Detach legacy regions'), run: () => App.unbindAll() });
-    const eff = App.effectiveDpi(), safe = App.maxSafeMmPerLane(300);
+    const eff = App.effectiveDpi(), safe = App.maxSafeMmPerLane(300), limiter = App.dpiLimiter(), inset = limiter?.inset;
+    const insetLower = inset ? [2, 3, 4].filter(z => z < inset.zoom) : [];
     if (eff < 300) {
       if (kind === 'pptx' || kind === 'svg') {
         add('info', L(`当前每道 ${st.mmPerLane} mm 下原图条带为 ${Math.round(eff)} dpi；导出的 ${kind === 'pptx' ? '可编辑 PPT' : 'SVG'} 文字线条为清晰矢量且保留原始像素，不会被位图插值糊化。`,
           `At ${st.mmPerLane} mm/lane the source bands are ${Math.round(eff)} dpi; ${kind === 'pptx' ? 'editable PPT' : 'SVG'} keeps crisp vector text and unstretched source pixels.`));
       } else {
-        add('block', L(`右上角 ${st.dpi} dpi 仅加密文字线条，不能增加原图像素；当前每道 ${st.mmPerLane} mm 下原图条带实际只有 ${Math.round(eff)} dpi（期刊图片通常要求 ≥ 300 dpi），导 PNG/TIFF 会显糊。${safe >= 2 ? `可缩窄至每道 ${safe} mm，或直接改导可编辑 PPT（文字矢量、原图不糊）。` : '原图横向像素较少，建议直接改导可编辑 PPT 或 SVG（文字矢量、原图不糊）。'}`,
-          `Top-right ${st.dpi} dpi sharpens text and lines only, without adding source pixels; at ${st.mmPerLane} mm/lane the bands themselves are ${Math.round(eff)} dpi (< 300) and will look soft in PNG/TIFF. ${safe >= 2 ? `Shrink lanes to ${safe} mm, or export an editable PPT instead.` : 'Source pixels per lane are limited; export an editable PPT or SVG instead.'}`),
+        const insetZh = inset ? `当前最紧的分辨率来自 ×${inset.zoom} 局部放大框：即使每道缩到最窄 2 mm 也不足 300 dpi。${insetLower.length ? `可把放大倍数调到 ×${insetLower.join('/×')}，或` : '可降低放大倍数，或'}直接改导可编辑 PPT 或 SVG（文字矢量、原图不糊）。` : '原图横向像素较少，建议直接改导可编辑 PPT 或 SVG（文字矢量、原图不糊）。';
+        const insetEn = inset ? `The ×${inset.zoom} zoom inset sets the tightest resolution: even at the narrowest 2 mm/lane it stays below 300 dpi. ${insetLower.length ? `Lower the inset zoom to ×${insetLower.join('/×')}, or export` : 'Reduce the inset zoom, or export'} an editable PPT or SVG instead.` : 'Source pixels per lane are limited; export an editable PPT or SVG instead.';
+        const fitZh = safe >= 2 ? `可缩窄至每道 ${safe} mm${inset ? `（也可把 ×${inset.zoom} 局部放大框${insetLower.length ? `降到 ×${insetLower.join('/×')}` : '调低倍数'}）` : ''}，或直接改导可编辑 PPT（文字矢量、原图不糊）。` : insetZh;
+        const fitEn = safe >= 2 ? `Shrink lanes to ${safe} mm${inset ? ` (or lower the ×${inset.zoom} zoom inset${insetLower.length ? ` to ×${insetLower.join('/×')}` : ''})` : ''}, or export an editable PPT instead.` : insetEn;
+        add('block', L(`右上角 ${st.dpi} dpi 仅加密文字线条，不能增加原图像素；当前每道 ${st.mmPerLane} mm 下原图条带实际只有 ${Math.round(eff)} dpi（期刊图片通常要求 ≥ 300 dpi），导 PNG/TIFF 会显糊。${fitZh}`,
+          `Top-right ${st.dpi} dpi sharpens text and lines only, without adding source pixels; at ${st.mmPerLane} mm/lane the bands themselves are ${Math.round(eff)} dpi (< 300) and will look soft in PNG/TIFF. ${fitEn}`),
           safe >= 2 ? { label: L(`改为每道 ${safe} mm`, `Set to ${safe} mm per lane`), doneLabel: () => L(`已缩窄至每道 ${safe} mm（原图条带 ≥ 300 dpi）`, `Lane width set to ${safe} mm (≥ 300 dpi)`), run: () => { st.mmPerLane = safe; } } : null,
           { altPptx: true });
       }
@@ -3251,7 +3386,9 @@
       style: S.style };
   };
   App.applyTemplate = function (t) {
-    if (!t || !t.blotfigTemplate) throw new Error(L('不是 BlotFigure 样式文件', 'Not a BlotFigure style file'));
+    if (!t || typeof t !== 'object' || !t.blotfigTemplate) throw new Error(L('不是 BlotFigure 样式文件', 'Not a BlotFigure style file'));
+    if (!Array.isArray(t.lanes) || !Array.isArray(t.proteins) || (t.groups != null && !Array.isArray(t.groups)) || (t.conditions != null && !Array.isArray(t.conditions)) || (t.ladders != null && !Array.isArray(t.ladders)))
+      throw new Error(L('模板文件内容不完整或格式不对，请重新导出整图模板。', 'The template file is incomplete or malformed. Export the figure template again.'));
     const S = App.S, fl = App.figLanes('main'), vis = S.rows.filter(r => !r.hidden);
     const ids=G.ProteinLadders.importDefinitions(t.ladders||[]),ladderId=ids.get(t.ladderId)||t.ladderId;
     const applyName=(o,n)=>{o.name=n.name||'';for(const k of ['nameRuns','nameStyle','nameColor','weight','isMarker']){if(n[k]!==undefined&&n[k]!==null)o[k]=JSON.parse(JSON.stringify(n[k]));else delete o[k];}};

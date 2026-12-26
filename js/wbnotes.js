@@ -28,6 +28,7 @@
  function applyTemplate(items){if(!Array.isArray(items))return;const rows=App.S.rows.filter(r=>!r.hidden);App.S.notes=items.flatMap(item=>{const a={...JSON.parse(JSON.stringify(item)),id:id()},row=rows[a.rowIndex];delete a.rowIndex;
    if(item.rowIndex>=0){if(!row)return[];a.row=row.id;}else a.row=null;
    if(a.kind==='box'){const sg=row?.segs[a.boxIndex],b=a.relative;if(!sg||!Array.isArray(b)||b.length!==4||!b.every(Number.isFinite))return[];a.box=App.boxId(sg);const h=App.boxAbove(row,sg)+App.boxBelow(row,sg),top=sg.vc-App.boxAbove(row,sg),u0=sg.x0+b[0]*(sg.x1-sg.x0),v0=top+b[1]*h,u1=u0+b[2]*(sg.x1-sg.x0),v1=v0+b[3]*h,F=App.segFrame(App.pieceOf(row,sg),sg);a.corners=[[u0,v0],[u1,v0],[u1,v1],[u0,v1]].map(p=>WB.toImg(F,...p));delete a.relative;delete a.boxIndex;}return[a];});clean();}
- function insetPitches(){return list().flatMap(a=>{const row=App.row(a.row);if(a.kind!=='box'||!a.zoom||!row||row.hidden)return[];const sg=row.segs.find(s=>App.boxId(s)===a.box);if(!sg)return[];const b=bounds(a,row,sg);return App.rowParts(row).some(p=>p.sg===sg&&b.u0<p.u1&&b.u1>p.u0&&b.v0<p.vBot&&b.v1>p.vTop)?[App.segPitch(sg)/a.zoom]:[];});}
- G.WBNotes={list,source,setRect,addBox,addLabel,addText,bounds,raster,clean,template,applyTemplate,insetPitches,insetPos};
+ function insetInfo(){return list().flatMap(a=>{const row=App.row(a.row);if(a.kind!=='box'||!a.zoom||!row||row.hidden)return[];const sg=row.segs.find(s=>App.boxId(s)===a.box);if(!sg)return[];const b=bounds(a,row,sg);if(!App.rowParts(row).some(p=>p.sg===sg&&b.u0<p.u1&&b.u1>p.u0&&b.v0<p.vBot&&b.v1>p.vTop))return[];const basePitch=App.segPitch(sg);return[{pitch:basePitch/a.zoom,basePitch,zoom:a.zoom,box:a.box,row:a.row}];});}
+ function insetPitches(){return insetInfo().map(i=>i.pitch);}
+ G.WBNotes={list,source,setRect,addBox,addLabel,addText,bounds,raster,clean,template,applyTemplate,insetPitches,insetInfo,insetPos};
 })(window);

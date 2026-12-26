@@ -13,10 +13,8 @@
   const url=value=>{try{const u=new URL(value);return u.protocol==='https:'?u.href:'';}catch(_){return '';}};
   const alipay=()=>!!config.alipayQr&&!!url(links.sponsor)&&url(links.sponsor)===url(config.sponsor)&&new URL(url(links.sponsor)).hostname==='qr.alipay.com';
   const sponsor=document.createElement('div');sponsor.id='sponsorDlg';sponsor.className='dlg hidden';document.body.appendChild(sponsor);
-  let opener=null;
-  function closeSponsor(){sponsor.classList.add('hidden');if(opener?.isConnected)opener.focus();}
-  function openSponsor(button){
-    if(!alipay())return;opener=button;
+  function closeSponsor(){if(sponsor.classList.contains('hidden'))return;sponsor.classList.add('hidden');G.Modal?.closed(sponsor);}
+  function paintSponsor(){
     sponsor.innerHTML=`<div class="dlg-body sponsor-body" role="dialog" aria-modal="true" aria-labelledby="sponsorTitle">
       <button class="dlg-x" id="sponsorClose" aria-label="${L('关闭','Close')}">×</button>
       <h3 id="sponsorTitle">${L('支持 BlotFigure 的持续维护','Support continued work on BlotFigure')}</h3>
@@ -31,34 +29,33 @@
     const qr=$('sponsorQr'),save=$('sponsorSave');qr.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(config.alipayQr);save.hidden=true;$('sponsorOpen').href=url(links.sponsor);
     // PNG makes long-press saving work on mobile. The encoded payment destination is unchanged.
     qr.onload=()=>{if(qr.src.startsWith('data:image/png'))return;const canvas=document.createElement('canvas');canvas.width=qr.naturalWidth*2;canvas.height=qr.naturalHeight*2;const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.imageSmoothingEnabled=false;ctx.drawImage(qr,0,0,canvas.width,canvas.height);const png=canvas.toDataURL('image/png');qr.src=png;save.href=png;save.hidden=false;};
-    $('sponsorStar').href=links.star;$('sponsorClose').onclick=closeSponsor;sponsor.classList.remove('hidden');$('sponsorClose').focus();
+    $('sponsorStar').href=links.star;$('sponsorClose').onclick=closeSponsor;
   }
+  function openSponsor(button){
+    if(!alipay())return;
+    paintSponsor();sponsor.classList.remove('hidden');G.Modal?.opened(sponsor,{ opener: button || null, initial: $('sponsorClose') });
+  }
+  G.Modal?.register(sponsor,{ close: closeSponsor, fallback: () => $('btnCommunity') });
   sponsor.addEventListener('click',e=>{if(e.target===sponsor)closeSponsor();});
-  sponsor.addEventListener('keydown',e=>{
-    if(e.key==='Escape'){e.stopPropagation();closeSponsor();}
-    if(e.key==='Tab'){const items=[...sponsor.querySelectorAll('button,a[href]')].filter(el=>el.getClientRects().length),first=items[0],last=items.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}
-  });
   function action(kind,label){
     if(kind==='feedback'){const b=document.createElement('button');b.type='button';b.dataset.support=kind;b.className='btn sm';b.textContent=label;b.onclick=()=>G.Feedback.open(b);return b;}
     const href=url(links[kind]);if(!href)return null;const qr=kind==='sponsor'&&alipay(),a=document.createElement(qr?'button':'a');
     if(qr){a.type='button';a.onclick=()=>openSponsor(a);}else{a.href=href;a.target='_blank';a.rel='noopener noreferrer';}
     a.className='btn sm '+(kind==='sponsor'?'support-author':kind==='star'?'support-star':'');a.dataset.support=kind;a.textContent=label;return a;
   }
-  function closeHub(){hub.classList.add('hidden');const target=hubOpener?.isConnected&&hubOpener.getClientRects().length?hubOpener:$('btnCommunity');target?.focus();}
-  function openHub(button){
+  function closeHub(){if(hub.classList.contains('hidden'))return;hub.classList.add('hidden');G.Modal?.closed(hub);}
+  G.Modal?.register(hub,{ close: closeHub, fallback: () => $('btnCommunity') });
+  function openHub(button, focus=true){
     G.UI.flushPending();hubOpener=button||document.activeElement;hub.innerHTML=`<div class="dlg-body community-body" role="dialog" aria-modal="true" aria-labelledby="communityTitle"><button class="dlg-x" id="communityClose" aria-label="${L('关闭','Close')}">×</button><h3 id="communityTitle">${L('反馈与支持','Feedback and support')}</h3><p>${L('使用中的问题、建议和支持，随时都可以从这里找到。','Questions, suggestions and ways to support the project are always available here.')}</p><div class="community-choices" id="communityChoices"></div></div>`;
     for(const [kind,label,desc] of [
       ['feedback',L('留下反馈','Leave feedback'),L('在工具里填写，不需要 GitHub 账号。','Write here without a GitHub account.')],
       ['sponsor',L('赞助作者','Support the author'),L('自愿补一点 Token 成本，支持持续开发与维护。','Optionally help cover token costs and ongoing maintenance.')],
       ['star',L('在 GitHub 点 Star','Star on GitHub'),L('有 GitHub 账号的话，欢迎帮更多人发现这个工具。','Have a GitHub account? Help others discover the project.')]
     ]){const item=action(kind,label);if(!item)continue;item.className='community-choice';item.replaceChildren();const title=document.createElement('strong'),detail=document.createElement('span');title.textContent=label;detail.textContent=desc;item.append(title,detail);$('communityChoices').appendChild(item);}
-    $('communityClose').onclick=closeHub;hub.classList.remove('hidden');$('communityClose').focus();
+    $('communityClose').onclick=closeHub;hub.classList.remove('hidden');G.Modal?.opened(hub,{ opener: hubOpener, initial: $('communityClose'), focus });
   }
   $('btnCommunity').onclick=()=>openHub($('btnCommunity'));
-  hub.addEventListener('click',e=>{if(e.target===hub)closeHub();});hub.addEventListener('keydown',e=>{
-    if(e.key==='Escape'){e.stopPropagation();closeHub();}
-    if(e.key==='Tab'){const list=[...hub.querySelectorAll('button,a[href]')].filter(el=>el.getClientRects().length),first=list[0],last=list.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}
-  });
+  hub.addEventListener('click',e=>{if(e.target===hub)closeHub();});
   function render(host,closable){
     host.replaceChildren();
     const title=document.createElement('strong');title.textContent=L('这张图，做得还顺手吗？','Did making this figure go smoothly?');host.appendChild(title);
@@ -74,7 +71,13 @@
     render(desktop,true);desktop.classList.remove('hidden');
   }
   G.addEventListener('blotfigure-figure-exported',show);
-  function language(){closeSponsor();$('btnCommunity').setAttribute('aria-label',L('反馈与支持','Feedback and support'));if(!hub.classList.contains('hidden'))openHub(hubOpener);if(!desktop.classList.contains('hidden'))render(desktop,true);}
+  function language(){
+    if(!sponsor.classList.contains('hidden')){        // open sponsor dialog: repaint in the new language, keep focus
+      const prev=document.activeElement, fid=prev&&prev.id?prev.id:null;paintSponsor();
+      const target=(fid&&document.getElementById(fid))||$('sponsorClose');target.focus?.();
+    }
+    $('btnCommunity').setAttribute('aria-label',L('反馈与支持','Feedback and support'));if(!hub.classList.contains('hidden')){const top=G.Modal?.top?.();openHub(hubOpener, !top||top.el===hub);}if(!desktop.classList.contains('hidden'))render(desktop,true);
+  }
   G.I18N.onChange(language);language();
   G.ExportSupport={show,links,openHub};
 })(window);

@@ -72,6 +72,9 @@
   function readFavs(){try{const raw=JSON.parse(G.PrefStorage?.getItem(FAV_KEY)||'[]');return Array.isArray(raw)?raw.filter(x=>typeof x==='string'):[];}catch{return [];}}
   let custom=readLegacy(),favIds=readFavs(),dbPromise=null,writeQueue=Promise.resolve(),durable=false;
   const removedIds=new Set();
+  // IDs known to be in the last shared localStorage copy. If another tab's copy omits one of
+  // these, it was deleted there; a local-only addition not yet persisted is kept.
+  let syncedIds=new Set(custom.map(l=>l.id));
   const loadCustom=()=>custom;
   const changed=()=>G.dispatchEvent(new Event('blotfigure-markers-changed'));
   function merge(incoming){const map=new Map(incoming.filter(l=>!removedIds.has(l.id)).map(l=>[l.id,l]));for(const l of custom){if(removedIds.has(l.id))continue;const old=map.get(l.id);if(!old||(l.updatedAt||0)>=(old.updatedAt||0))map.set(l.id,l);}custom=[...map.values()];}
@@ -112,11 +115,13 @@
     catch{durable=false;}
     if(custom.length)G.PrefStorage?.setItem(KEY,JSON.stringify(custom));
     if(favIds.length)G.PrefStorage?.setItem(FAV_KEY,JSON.stringify(favIds));
+    syncedIds=new Set(custom.map(l=>l.id));
     changed();
   })();
   function persist(){
     G.PrefStorage?.setItem(KEY,JSON.stringify(custom));
     G.PrefStorage?.setItem(FAV_KEY,JSON.stringify(favIds));
+    syncedIds=new Set(custom.map(l=>l.id));
     const delSnap=[...removedIds];
     writeQueue=writeQueue.catch(()=>{}).then(async()=>{
       await ready;
@@ -125,7 +130,23 @@
     });return writeQueue;
   }
   G.addEventListener('storage',e=>{
-    if(e.key===KEY){try{merge(validCustom(JSON.parse(e.newValue||'[]')));changed();}catch{}}
+    if(e.key===KEY){
+      try{
+        const remote=validCustom(JSON.parse(e.newValue||'[]')),remoteMap=new Map(remote.map(l=>[l.id,l]));
+        const next=[];
+        for(const l of custom){
+          const r=remoteMap.get(l.id);
+          if(r){next.push((l.updatedAt||0)>(r.updatedAt||0)?l:r);remoteMap.delete(l.id);}
+          else if(!syncedIds.has(l.id))next.push(l); // added here concurrently; keep our local one
+          else removedIds.add(l.id); // deleted in the other tab; do not resurrect it in our next save
+        }
+        for(const [id,l] of remoteMap){next.push(l);removedIds.delete(id);}
+        custom=next;
+        favIds=favIds.filter(id=>!removedIds.has(id));
+        syncedIds=new Set(remote.map(l=>l.id));
+        changed();
+      }catch{}
+    }
     if(e.key===FAV_KEY){try{const v=JSON.parse(e.newValue||'[]');if(Array.isArray(v)){favIds=[...new Set(v.filter(x=>typeof x==='string'))];changed();}}catch{}}
   });
   function parseSizes(raw) {
@@ -191,8 +212,12 @@
   }
   function parseImport(raw, filename='') {
     const txt=String(raw).trim();
+    const lz=(zh,en)=>(G.L||(zh=>zh))(zh,en);
     if(txt.startsWith('{')||txt.startsWith('[')) {
-      const data=JSON.parse(txt), items=Array.isArray(data)?data:(data.ladders||[data]);
+      let data;
+      try{data=JSON.parse(txt);}catch(e){throw new Error(lz('这个文件不是有效的 JSON，请检查内容后再导入。','This file is not valid JSON. Check it and try again.'));}
+      const items=Array.isArray(data)?data:(data&&Array.isArray(data.ladders)?data.ladders:[data]);
+      if(!items.length||items.some(l=>!l||typeof l!=='object'||!Array.isArray(l.sizes)))throw new Error(lz('文件里没有找到带分子量列表的自定义 Marker。','No custom Marker with a band-size list was found in this file.'));
       return items.map(l=>({name:l.name||filename.replace(/\.[^.]+$/,''),sizes:parseSizes((l.sizes||[]).join(' ')),ref:l.ref||[]}));
     }
     const lines=txt.split(/\r?\n/), header=lines[0].split(/[,;\t]/), sizeCol=header.findIndex(x=>/^(kda|size|sizes|分子量)$/i.test(x.trim()));

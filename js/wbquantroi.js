@@ -16,22 +16,14 @@
     return Object.fromEntries(Object.entries({ nw: [-halfWidth, -halfHeight], n: [0, -halfHeight], ne: [halfWidth, -halfHeight], e: [halfWidth, 0],
       se: [halfWidth, halfHeight], s: [0, halfHeight], sw: [-halfWidth, halfHeight], w: [-halfWidth, 0] }).map(([name, point]) => [name, canvasPoint(state, global.WB.toImg(spec.F, ...point))]));
   }
-  function open(rowId, changed, trigger) {
-    const row = App.row(rowId), rec = row && App.images.get(row.img);
-    if (!rec || !rec.cs) return;
-    if (active) active.dialog.close();
-    const geometry = App.columns(App.rowColumn(row)), rowIndex = geometry.rows.findIndex(candidate => candidate.id === rowId);
-    if (rowIndex < 0) return;
-    const dialog = document.createElement('dialog'); dialog.id = 'qRoiDialog'; dialog.className = 'qroi-dialog';
-    const draft = JSON.parse(JSON.stringify(App.quantRoiConfig(row)));
-    dialog.setAttribute('aria-labelledby', 'qRoiTitle');
-    dialog.innerHTML = `<div class="qroi-head"><div><h2 id="qRoiTitle">${translate('调整定量框', 'Adjust quantification ROIs')} · ${escape(row.name || translate('未命名', 'Unnamed protein'))}</h2><p class="hint">${escape(rec.name)} · ${escape(App.expoLabel(rec))} · ${translate('不改变成图', 'Figure stays unchanged')}</p></div><button type="button" id="qRoiClose" class="btn sm ghost" aria-label="${translate('取消并关闭', 'Cancel and close')}">×</button></div>`
+  function markup(row, rec, geometry, draft) {
+    return `<div class="qroi-head"><div><h2 id="qRoiTitle">${translate('调整定量框', 'Adjust quantification ROIs')} · ${escape(row.name || translate('未命名', 'Unnamed protein'))}</h2><p class="hint">${escape(rec.name)} · ${escape(App.expoLabel(rec))} · ${translate('不改变成图', 'Figure stays unchanged')}</p></div><button type="button" id="qRoiClose" class="btn sm ghost" aria-label="${translate('取消并关闭', 'Cancel and close')}">×</button></div>`
       + `<div class="qroi-main"><div class="qroi-size-fields qroi-fields">`
       + field('qRoiWidth', translate('统一宽 / px', 'Shared width / px'), draft.width, 2, 2048)
       + field('qRoiHeight', translate('统一高 / px', 'Shared height / px'), draft.height, 2, 2048)
       + `<output id="qRoiSize" class="qroi-size"></output></div>`
       + `<div class="qroi-tools"><div class="seg" id="qRoiToolSeg" role="group" aria-label="${translate('编辑方式', 'Editing tool')}"><button type="button" data-roi-tool="lane">${translate('单道', 'One lane')}</button><button type="button" data-roi-tool="row">${translate('整排', 'All lanes')}</button><button type="button" data-roi-tool="draw">${translate('画框', 'Draw')}</button></div>`
-      + `<button type="button" id="qRoiFit" class="btn sm">${translate('整排', 'Fit row')}</button><button type="button" id="qRoiFocus" class="btn sm">${translate('放大', 'Zoom to lane')}</button></div>`
+      + `<button type="button" id="qRoiFit" class="btn sm">${translate('看全排', 'Fit row')}</button><button type="button" id="qRoiFocus" class="btn sm">${translate('放大', 'Zoom to lane')}</button></div>`
       + `<div class="qroi-canvas-wrap"><canvas id="qRoiCanvas" tabindex="0" aria-label="${translate('定量源图：拖动框移动，拖动控制点统一缩放；方向键微移，Shift 加方向键移动整排', 'Source image: drag a box to move, drag handles to resize all ROIs; arrows nudge, Shift plus arrows moves all lanes')}"></canvas></div>`
       + `<div class="qroi-navigation"><button class="btn sm" type="button" id="qRoiPrev" aria-label="${translate('上一道', 'Previous lane')}">‹</button><label for="qRoiLane">${translate('泳道', 'Lane')}</label><select id="qRoiLane">${geometry.vis.map((lane, index) => `<option value="${index}">${lane}</option>`).join('')}</select><button class="btn sm" type="button" id="qRoiNext" aria-label="${translate('下一道', 'Next lane')}">›</button><span class="hint">${translate('拖框移动 · 拖控制点统一缩放', 'Drag boxes to move · handles resize all')}</span></div>`
       + `<p class="hint qroi-legend">${translate('蓝：积分框 · 琥珀框：含过曝像素（照常出数并提醒）· 橙虚线：背景 · 灰：成图源区域 · 红框：越界或重叠无法计算。', 'Blue: signal · amber: saturated pixels (measured with warning) · orange dashed: background · grey: figure crop · red: out-of-bounds or overlapping.')}</p></div>`
@@ -44,8 +36,32 @@
       + `<label>${translate('积分方式', 'Integration')}<select id="qRoiMode"><option value="fixed">${translate('固定尺寸（默认）', 'Fixed dimensions (default)')}</option><option value="adaptive">${translate('高级：自适应峰宽', 'Advanced: adaptive peak width')}</option></select></label></div><p id="qRoiHint" class="hint"></p><button type="button" id="qRoiReset" class="btn sm ghost">${translate('恢复建议', 'Reset suggestion')}</button></details>`
       + `<div class="qroi-results-head"><b>${translate('逐道实时结果', 'Live lane results')}</b><span class="hint" id="qRoiCount"></span></div><div id="qRoiValues" class="qroi-values"></div></aside>`
       + `<div class="qroi-footer"><span class="hint" id="qRoiValidation">${translate('同一蛋白全部泳道共用宽高；应用前仅为草稿。', 'One shared size per protein. Changes stay a draft until Apply.')}</span><button id="qRoiCancel" type="button" class="btn">${translate('取消', 'Cancel')}</button><button id="qRoiApply" type="button" class="btn primary">${translate('应用到本蛋白', 'Apply to this protein')}</button></div>`;
+  }
+  function disposeDialog(state) {
+    if (!state) return;
+    state.discard = true;
+    if (active === state) active = null;
+    state.observer?.disconnect();
+    if (state.resizeFrame) { cancelAnimationFrame(state.resizeFrame); state.resizeFrame = 0; }
+    if (state.dialog.open) state.dialog.close();
+    state.dialog.remove();
+  }
+  function open(rowId, changed, trigger, preset) {
+    const row = App.row(rowId), rec = row && App.images.get(row.img);
+    if (!rec || !rec.cs) return;
+    if (active) disposeDialog(active);
+    const geometry = App.columns(App.rowColumn(row)), rowIndex = geometry.rows.findIndex(candidate => candidate.id === rowId);
+    if (rowIndex < 0) return;
+    const dialog = document.createElement('dialog'); dialog.id = 'qRoiDialog'; dialog.className = 'qroi-dialog';
+    const draft = JSON.parse(JSON.stringify(App.quantRoiConfig(row, preset ? JSON.parse(JSON.stringify(preset.draft)) : undefined)));
+    dialog.setAttribute('aria-labelledby', 'qRoiTitle');
+    dialog.innerHTML = markup(row, rec, geometry, draft);
     document.body.appendChild(dialog);
-    const state = { dialog, row, rec, geometry, sources: geometry.src[rowIndex], draft, selected: Math.max(0, geometry.src[rowIndex].findIndex(Boolean)), changed, view: null, pointer: null, tool: 'lane' };
+    const sources = geometry.src[rowIndex];
+    const initialSelected = Math.max(0, sources.findIndex(Boolean));
+    const presetSelected = preset && Number.isInteger(preset.selected) && preset.selected >= 0 && preset.selected < sources.length ? preset.selected : initialSelected;
+    const state = { dialog, row, rowId, rec, geometry, sources, draft, selected: presetSelected, changed, opener: trigger || document.activeElement,
+      view: null, pointer: null, tool: (preset && preset.tool) || 'lane', focus: !!(preset && preset.focus), discard: false };
     active = state;
     const get = identifier => dialog.querySelector('#' + identifier);
     state.get = get;
@@ -59,6 +75,7 @@
     });
     texture.getContext('2d').putImageData(pixels, 0, 0); state.texture = texture; state.thumbnailFactor = thumbnail.f;
     get('qRoiMode').value = draft.mode; get('qRoiBackgroundDirection').value = draft.backgroundDirection; get('qRoiLane').value = state.selected;
+    if (preset) get('qRoiAdvanced').open = !!preset.adv;
     const fields = { qRoiWidth: 'width', qRoiHeight: 'height', qRoiPitch: 'pitch', qRoiAngle: 'angle', qRoiGap: 'gap', qRoiBackgroundWidth: 'backgroundWidth' };
     const validate = () => {
       const invalid = Object.keys(fields).some(identifier => !get(identifier).disabled && (!get(identifier).checkValidity() || get(identifier).value === ''));
@@ -99,12 +116,22 @@
       if (Object.keys(fields).some(identifier => !get(identifier).checkValidity() || get(identifier).value === '')) return;
       App.setQuantRoi(rowId, state.draft); dialog.close(); changed();
     };
-    const opener = trigger || document.activeElement;
+    const opener = state.opener;
     dialog.addEventListener('close', () => {
       if (active === state) active = null; state.observer?.disconnect(); if (state.resizeFrame) cancelAnimationFrame(state.resizeFrame); dialog.remove();
+      if (state.discard) return;   // rebuilt in place for a language switch; the new dialog owns focus
       const restore = opener?.isConnected && opener !== document.body ? opener : document.getElementById(opener?.id) || document.getElementById('qRoiToolbar'); restore?.focus();
     });
-    dialog.addEventListener('keydown', event => event.stopPropagation());
+    dialog.addEventListener('keydown', event => {
+      event.stopPropagation();
+      if (event.key !== 'Tab') return;
+      const focusables = [...dialog.querySelectorAll('button, input, select, summary, canvas, a[href], [tabindex]')]
+        .filter(element => !element.disabled && element.tabIndex >= 0 && element.getClientRects().length > 0);
+      if (!focusables.length) return;
+      const first = focusables[0], last = focusables[focusables.length - 1], current = document.activeElement;
+      if (event.shiftKey && (current === first || !dialog.contains(current))) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && (current === last || !dialog.contains(current))) { event.preventDefault(); first.focus(); }
+    });
     const canvas = get('qRoiCanvas');
     const world = event => {
       const rectangle = canvas.getBoundingClientRect();
@@ -113,8 +140,16 @@
     };
     const handleAt = event => {
       if (state.tool !== 'lane') return null;
-      const box = canvas.getBoundingClientRect();
-      return Object.entries(handles(state)).find(([, point]) => Math.hypot(point[0] - event.clientX + box.left, point[1] - event.clientY + box.top) <= 7)?.[0] || null;
+      const box = canvas.getBoundingClientRect(), x = event.clientX - box.left, y = event.clientY - box.top, hs = handles(state);
+      const near = Object.entries(hs).map(([name, point]) => ({ name, d: Math.hypot(point[0] - x, point[1] - y) })).filter(h => h.d <= 5.5).sort((a, b) => a.d - b.d)[0];
+      if (!near) return null;
+      if (hs.e && hs.w && hs.n && hs.s) {
+        const wPx = Math.hypot(hs.e[0] - hs.w[0], hs.e[1] - hs.w[1]), hPx = Math.hypot(hs.s[0] - hs.n[0], hs.s[1] - hs.n[1]);
+        const cx = (hs.e[0] + hs.w[0]) / 2, cy = (hs.n[1] + hs.s[1]) / 2;
+        const inside = Math.abs(x - cx) <= wPx / 2 + 1 && Math.abs(y - cy) <= hPx / 2 + 1;
+        if (inside && near.d > Math.min(5.5, Math.max(3, Math.min(wPx, hPx) * 0.22))) return null;
+      }
+      return near.name;
     };
     canvas.onpointerdown = event => {
       if (event.button !== 0 || state.draft.mode !== 'fixed' || !state.view) return;
@@ -175,7 +210,13 @@
       }
       render(state);
     };
-    dialog.showModal(); render(state); get('qRoiWidth').focus({ preventScroll: true });
+    dialog.showModal(); render(state);
+    let focusTarget = null;
+    if (preset) {
+      if (preset.activeId) focusTarget = get(preset.activeId);
+      if (!focusTarget && preset.activeTool) focusTarget = dialog.querySelector(`[data-roi-tool="${preset.activeTool}"]`);
+    }
+    (focusTarget || get('qRoiWidth')).focus({ preventScroll: true });
     state.observer = new ResizeObserver(entries => {
       const width = Math.round(entries[0].contentRect.width);
       if (width > 0 && width !== state.containerWidth) {
@@ -265,6 +306,20 @@
       'background saturated': ['背景区饱和', 'Background saturated'], saturated: ['信号饱和', 'Signal saturated'], 'invalid ROI dimensions': ['定量框尺寸无效', 'Invalid ROI dimensions'] };
     return labels[value] ? translate(...labels[value]) : value;
   }
+  /* Re-render an open dialog in the new language without losing the draft, selected lane, tool, zoom or focus. */
+  function retranslate() {
+    const state = active;
+    if (!state || state.discard) return;
+    const current = document.activeElement;
+    const inside = !!(current && state.dialog.contains(current));
+    const preset = { draft: JSON.parse(JSON.stringify(state.draft)), selected: state.selected, tool: state.tool || 'lane', focus: !!state.focus,
+      adv: !!(state.get && state.get('qRoiAdvanced') && state.get('qRoiAdvanced').open),
+      activeId: inside ? (current.id || '') : '', activeTool: inside && current.dataset ? (current.dataset.roiTool || '') : '' };
+    const opener = state.opener, rowId = state.rowId, changed = state.changed;
+    disposeDialog(state);
+    open(rowId, changed, opener, preset);
+  }
+  if (global.I18N && typeof global.I18N.onChange === 'function') global.I18N.onChange(retranslate);
   global.WBQuantROI = { open, reason, probe: () => active ? { width: active.draft.width, height: active.draft.height, handles: handles(active), selected: active.selected,
     centres: active.specs.map(spec => spec ? canvasPoint(active, spec.mode === 'fixed' ? [spec.F.ox, spec.F.oy] : global.WB.toImg(spec.F, spec.uc, (spec.b0 + spec.b1) / 2)) : null),
     measurements: active.measurements } : null, selectedCanvasPoint: () => {

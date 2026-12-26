@@ -266,7 +266,9 @@
   }
 
   function importBackupJson(rawText) {
-    const parsed = JSON.parse(String(rawText || ''));
+    let parsed;
+    try { parsed = JSON.parse(String(rawText || '')); }
+    catch (e) { throw new Error(L('备份文件不是有效的 JSON，请重新导出后再导入。', 'This backup file is not valid JSON. Export it again and retry.')); }
     if (!parsed || typeof parsed !== 'object' || (!Array.isArray(parsed.names) && !Array.isArray(parsed.panels))) {
       throw new Error(L('请选择有效的 BlotFigure 蛋白词库备份文件（.json）', 'Choose a valid BlotFigure protein-library JSON file'));
     }
@@ -403,18 +405,53 @@
   let returnFocusEl = null;
 
   function closeLibraryDialog() {
+    if (dlg.classList.contains('hidden')) return;
     dlg.classList.add('hidden');
-    if (returnFocusEl && returnFocusEl.isConnected) returnFocusEl.focus({ preventScroll: true });
+    G.Modal?.closed(dlg, { restore: true });
     returnFocusEl = null;
   }
-  dlg.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && !e.isComposing) { e.stopPropagation(); closeLibraryDialog(); }
-  });
   dlg.addEventListener('mousedown', e => {
     if (e.target === dlg) closeLibraryDialog();
   });
 
+  function dialogDraft() {
+    const active = document.activeElement;
+    const out = { title: $('protPanelTitle')?.value, quick: $('protQuickAddInput')?.value, focus: null };
+    if (active && dlg.contains(active)) {
+      let sel = null;
+      if (active.id) sel = '#' + CSS.escape(active.id);
+      else if (active.dataset.dlgChip != null) sel = `[data-dlg-chip="${CSS.escape(active.dataset.dlgChip)}"]`;
+      else if (active.dataset.applyPanel != null) sel = `[data-apply-panel="${CSS.escape(active.dataset.applyPanel)}"]`;
+      else if (active.dataset.delPanel != null) sel = `[data-del-panel="${CSS.escape(active.dataset.delPanel)}"]`;
+      else if (active.dataset.dlgDel != null) sel = `[data-dlg-del="${CSS.escape(active.dataset.dlgDel)}"]`;
+      if (sel) {
+        out.focus = { sel };
+        if ('selectionStart' in active && typeof active.selectionStart === 'number') { out.focus.start = active.selectionStart; out.focus.end = active.selectionEnd; }
+      }
+    }
+    return out;
+  }
+  function restoreDialogDraft(st) {
+    if (!st) return;
+    if ($('protPanelTitle') && st.title != null && $('protPanelTitle').value !== st.title) $('protPanelTitle').value = st.title;
+    if ($('protQuickAddInput') && st.quick != null && $('protQuickAddInput').value !== st.quick) $('protQuickAddInput').value = st.quick;
+    if (!st.focus) return;
+    let el = dlg.querySelector(st.focus.sel);
+    if (!el || !G.Modal?.visible(el)) {
+      if (dlg.contains(document.activeElement)) return;
+      el = $('protPanelTitle') || $('protQuickAddInput') || $('protDlgDone') || dlg.querySelector('.dlg-x');
+    }
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    if (st.focus.start != null && typeof el.setSelectionRange === 'function') try { el.setSelectionRange(st.focus.start, st.focus.end); } catch (e) {}
+  }
   function renderLibraryDialog() {
+    if (dlg.classList.contains('hidden')) return;
+    const st = dialogDraft();
+    renderLibraryDialogRaw();
+    restoreDialogDraft(st);
+  }
+  function renderLibraryDialogRaw() {
     if (dlg.classList.contains('hidden')) return;
     const hasSession = !!App.S;
     const colId = hasSession ? (App.activeColumn || 'main') : 'main';
@@ -541,10 +578,10 @@
   }
 
   function openLibraryDialog(anchor) {
-    returnFocusEl = anchor || document.activeElement;
+    returnFocusEl = anchor && G.Modal?.visible(anchor) ? anchor : (document.activeElement && document.activeElement !== document.body && G.Modal?.visible(document.activeElement) ? document.activeElement : null);
     dlg.classList.remove('hidden');
     renderLibraryDialog();
-    ($('protPanelTitle') || $('protQuickAddInput') || $('protDlgDone'))?.focus({ preventScroll: true });
+    G.Modal?.opened(dlg, { opener: returnFocusEl, initial: $('protPanelTitle') || $('protQuickAddInput') || $('protDlgDone') });
   }
 
   // Add toolbar button in #figureToolbar and a compact button in Step 5 (#secNames)
@@ -583,6 +620,7 @@
     if (toolbarBtn) toolbarBtn.disabled = !App.S;
     if (step5Btn) step5Btn.disabled = !App.S;
   }
+  G.Modal?.register(dlg, { close: () => closeLibraryDialog(), fallback: () => [toolbarBtn, step5Btn].find(b => b && G.Modal?.visible(b)) || null });
   App.on(() => {
     syncToolbarState();
     if (!dlg.classList.contains('hidden')) renderLibraryDialog();

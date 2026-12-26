@@ -80,13 +80,17 @@
   $('feedbackKind').onchange=e=>draft.kind=e.target.value;$('feedbackMessage').oninput=e=>draft.message=e.target.value;$('feedbackEmail').oninput=e=>draft.email=e.target.value;
   $('feedbackForm').onsubmit=submit;$('feedbackCopy').onclick=copy;$('feedbackClose').onclick=close;sync();
  }
- function open(button){opener=button||document.activeElement;render();dlg.classList.remove('hidden');$('feedbackClose').focus();}
- function close(){readDraft();dlg.classList.add('hidden');if(opener?.isConnected)opener.focus();}
- dlg.addEventListener('click',e=>{if(e.target===dlg)close();});dlg.addEventListener('keydown',e=>{
-  if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();}
-  if(e.key==='Tab'){const els=[...dlg.querySelectorAll('button,input,textarea,select,a[href]')].filter(el=>!el.disabled&&el.tabIndex!==-1&&el.getClientRects().length),first=els[0],last=els.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}
+ function open(button){opener=button||document.activeElement;render();dlg.classList.remove('hidden');G.Modal?.opened(dlg,{ opener: opener && opener!==document.body ? opener : null, initial: $('feedbackClose') });}
+ function close(){readDraft();if(dlg.classList.contains('hidden'))return;dlg.classList.add('hidden');G.Modal?.closed(dlg);}
+ G.Modal?.register(dlg,{ close, fallback: () => $('btnCommunity') || $('btnHelp') || null });
+ dlg.addEventListener('click',e=>{if(e.target===dlg)close();});
+ G.I18N.onChange(()=>{
+  if(dlg.classList.contains('hidden'))return;
+  const a=document.activeElement, inDlg=!!(a && dlg.contains(a)), id=inDlg ? a.id : '';
+  render();
+  if(id && $(id) && !$(id).disabled) $(id).focus({preventScroll:true});
+  else if(inDlg) $('feedbackClose')?.focus({preventScroll:true});
  });
- G.I18N.onChange(()=>{if(!dlg.classList.contains('hidden'))render();});
  G.Feedback={open,close,endpoint};
  if(location.hash==='#feedback')setTimeout(()=>open(),0);
 })(window);

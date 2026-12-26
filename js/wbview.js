@@ -365,11 +365,22 @@
     const zoomText=Math.round(view.s*100)+'%',zoomLabel=document.getElementById('zoomLabel');if(zoomLabel.textContent!==zoomText)zoomLabel.textContent=zoomText;
     G.UI?.syncBoxFloatBar?.();
   }
-  // adding a row: the box a click puts down — in the frame of the nearest piece, centred at p, as big as the
-  // other boxes there
+  // adding a row: the box a click puts down — in the frame of the nearest piece, as big as the other boxes
+  // there, and over the same lanes when the strip already has rows (so the new row lines up with theirs
+  // instead of shifting the figure's columns with the click position)
   function ghostBox(b, p) {
     const hit = App.pieceAt(b, p.x, p.y);
-    return hit ? Object.assign({ F: pFrame(hit.pc), pc: hit.pc }, App.defaultBox(b, hit.pc, hit.u, hit.v)) : null;
+    if (!hit) return null;
+    const d = App.defaultBox(b, hit.pc, hit.u, hit.v);
+    const rows = App.S.rows.filter(r => r.blot === b.id);
+    const segs = rows.flatMap(r => r.segs.filter(sg => sg.piece === hit.pc.id && sg.lanes && sg.lanes.length));
+    if (segs.length) {
+      const gap = sg => Math.max(0, sg.x0 - hit.u, hit.u - sg.x1);
+      const pick = segs.slice().sort((a, c) =>
+        (gap(a) - gap(c)) || (Math.abs(a.vc - hit.v) - Math.abs(c.vc - hit.v)) || ((a.x1 - a.x0) - (c.x1 - c.x0)))[0];
+      if (pick && gap(pick) === 0) { d.u0 = pick.x0; d.u1 = pick.x1; }
+    }
+    return Object.assign({ F: pFrame(hit.pc), pc: hit.pc }, d);
   }
   // lanes of one box: full lines and labels for the selected row, short ticks along the top edge otherwise
   function drawLanes(row, sg, bx, sel, col, line) {
@@ -470,9 +481,25 @@
       pedit.state = App.S;
       pedit.blotId = b.id;
       pedit.pcs = (b.pieces || []).map(cloneEditPiece);
-      if (!pedit.sel || !pedit.pcs.some(p => p.id === pedit.sel)) pedit.sel = pedit.pcs[0]?.id || null;
+      // The app's selected strip (e.g. the full-width anchor chosen by "Split") wins over the old local chip.
+      const want = App.selPiece && pedit.pcs.some(p => p.id === App.selPiece) ? App.selPiece : pedit.sel;
+      pedit.sel = want && pedit.pcs.some(p => p.id === want) ? want : (pedit.pcs[0]?.id || null);
       App.selPiece = pedit.sel;
     }
+  }
+  // Ctrl+Z while there are unapplied strip edits (a newly drawn/removed/moved strip) takes those back first,
+  // without also rolling back the last committed action in the history.
+  function cancelPendingPieces() {
+    if (!editing() || !pedit.changed) return false;
+    const b = App.blot(App.viewBlot);
+    pedit.pcs = ((b && b.pieces) || []).map(cloneEditPiece);
+    const want = App.selPiece && pedit.pcs.some(p => p.id === App.selPiece) ? App.selPiece : pedit.sel;
+    pedit.sel = want && pedit.pcs.some(p => p.id === want) ? want : (pedit.pcs[0]?.id || null);
+    App.selPiece = pedit.sel;
+    pedit.changed = false; pedit.state = App.S;
+    G.UI?.piecesReset?.(); G.UI?.syncPieceSplitInputs?.(); draw();
+    G.UI?.toast?.(L('已撤销刚才未应用的膜条改动（再次 Ctrl+Z 可撤销已保存步骤）', 'Undid the unapplied strip edits (Ctrl+Z again undoes the last saved step)'), 2800);
+    return true;
   }
   // the outlines as edited (apply) or nothing (dropped)
   function piecesEnd(apply) { const e = pedit; pedit = null; draw(); return apply && e && e.changed ? e.pcs : null; }
@@ -1131,10 +1158,13 @@
       if (dir) { pc.cx += dir[0] * (big ? 10 : 1); pc.cy += dir[1] * (big ? 10 : 1); }
       else if (k === '[' || k === ']' || k === '{' || k === '}') pc.angle = Math.round((pc.angle + (k === '[' || k === '{' ? -1 : 1) * (big ? 1 : 0.1)) * 100) / 100;
       else if (k === 'Delete' || k === 'Backspace') {
+        const b = App.blot(App.viewBlot);
+        const boxes = b ? App.S.rows.filter(r => r.blot === b.id).reduce((n, r) => n + r.segs.filter(s => s.piece === pc.id).length, 0) : 0;
         pedit.pcs = pedit.pcs.filter(p => p !== pc);
         pedit.sel = pedit.pcs[0]?.id || null;
         App.selPiece = pedit.sel;
         if (G.UI?.syncPieceSplitInputs) G.UI.syncPieceSplitInputs();
+        if (boxes) G.UI?.toast?.(L(`膜条 ${pc.letter || ''} 上有 ${boxes} 个蛋白框；应用后会随膜条一起移除（Ctrl+Z 可撤销）`, `Strip ${pc.letter || ''} has ${boxes} protein box${boxes === 1 ? '' : 'es'}; ${boxes === 1 ? 'it' : 'they'} will be removed with the strip when applied (Ctrl+Z to undo)`), 4400);
       }
       else return;
       pedit.changed = true; e.preventDefault(); draw(); if (G.UI.piecesChanged) G.UI.piecesChanged();
@@ -1262,7 +1292,7 @@
     };
   }
   const probeCapsules = () => lastCapsules.slice();
-  G.View = { draw, fitFull, fitRow, fitPiece, resize, curImage, dispCanvas, probe, probeMarks, probePieces, probeDivider, probePieceSegments, probeCapsules, selectedBoxScreenRect, selectPiece: id => { if (pedit) pedit.sel = id; App.selPiece = id; draw(); }, scrOf, toScr, probeScale: () => view.s, probeView: () => ({ s: view.s, ox: view.ox, oy: view.oy, panMode: panTool }), setPanMode, isPanMode: () => panTool, hitAt: hitTest, alignStart, alignEnd,
+  G.View = { draw, fitFull, fitRow, fitPiece, resize, curImage, dispCanvas, probe, probeMarks, probePieces, probeDivider, probePieceSegments, probeCapsules, selectedBoxScreenRect, selectPiece: id => { if (pedit) pedit.sel = id; App.selPiece = id; draw(); }, cancelPendingPieces, scrOf, toScr, probeScale: () => view.s, probeView: () => ({ s: view.s, ox: view.ox, oy: view.oy, panMode: panTool }), setPanMode, isPanMode: () => panTool, hitAt: hitTest, alignStart, alignEnd,
     alignLive: () => align && Object.assign({}, align.T), piecesStart, piecesEnd,
     piecesLive: b => (editing() && pedit.changed && pedit.state === App.S && (!b || pedit.blotId === b.id) ? pedit.pcs : null),
     piecesEditList: b => (editing() && pedit.state === App.S && (!b || pedit.blotId === b.id) ? pedit.pcs : null),

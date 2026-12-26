@@ -183,7 +183,7 @@ export async function layoutChecks(browser, base) {
           const f=BRender.build(false),c=await Export.svgToCanvas(f.svg,f.w,f.h,150);
           return {csv,raw:downloads.some(x=>x.name==='uncropped_originals.png' && x.blob.size>1000),png:c.width>100&&c.height>10,cols:f.columnBoxes.length};
         });
-        assert(out.raw&&out.png&&out.cols===2);assert.match(out.csv,/layout column,main/);assert.match(out.csv,/Drug response/);assert.match(out.csv,/20 nM|lane|protein/);
+        assert(out.raw&&out.png&&out.cols===2);assert.match(out.csv,/layout column,Column 1/);assert.match(out.csv,/Drug response/);assert.doesNotMatch(out.csv,/layout column,(main|col[a-z0-9]+)/);assert.match(out.csv,/20 nM|lane|protein/);
       } finally { await page.evaluate(()=>{Export.download=window.__origDl;}); }
     });
     await check('region menu moves without merging; the empty first column can be removed',async()=>{

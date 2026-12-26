@@ -3,11 +3,11 @@
   'use strict';
   const App=G.BApp,FT=G.FigureText,NT=G.NameText,L=G.L,$=id=>document.getElementById(id),api=G.UI.textEditing;
   const toolbar=document.createElement('div');toolbar.id='figureToolbar';toolbar.className='figure-toolbar';
-  toolbar.innerHTML=`<label><span data-en="Typeface">字体</span><select id="figureFont">${Object.keys(FT.fonts).map(f=>`<option>${f}</option>`).join('')}</select></label><label><span data-en="Lane angle">泳道名角度</span><select id="angleMode"><option value="auto" data-en="Auto">自动</option><option value="manual" data-en="Custom">自定义</option></select><input id="angleSlider" class="hidden" type="range" min="0" max="90" step="1" aria-label="Lane name angle"><input id="angleNumber" class="num hidden" type="number" min="0" max="90" step="1" aria-label="Lane name angle">°</label>`;
+  toolbar.innerHTML=`<label><span data-en="Typeface">字体</span><select id="figureFont">${Object.keys(FT.fonts).map(f=>`<option>${f}</option>`).join('')}</select></label><label><span data-en="Lane angle">泳道名角度</span><select id="angleMode"><option value="auto" data-en="Auto">自动</option><option value="manual" data-en="Custom">自定义</option></select><input id="angleSlider" class="hidden" type="range" min="0" max="90" step="1" aria-label="${L('泳道名角度','Lane name angle')}" data-en-aria-label="Lane name angle" data-zh-aria-label="泳道名角度"><input id="angleNumber" class="num hidden" type="number" min="0" max="90" step="1" aria-label="${L('泳道名角度','Lane name angle')}" data-en-aria-label="Lane name angle" data-zh-aria-label="泳道名角度">°</label>`;
   $('figCol').insertBefore(toolbar,$('previewBox'));
   const degree=$('angleNumber').nextSibling;if(degree?.nodeType===3)degree.textContent='';const angleUnit=document.createElement('span');angleUnit.textContent='°';$('angleNumber').after(angleUnit);
   for(const id of ['fontPt','lanePt','namePt','markerPt']){const label=$(id)?.closest('label');if(label)toolbar.append(label);}
-  const fontMenu=document.createElement('div');fontMenu.id='figureFontMenu';fontMenu.className='font-menu hidden';document.body.append(fontMenu);
+  const fontMenu=document.createElement('div');fontMenu.id='figureFontMenu';fontMenu.className='font-menu hidden';fontMenu.setAttribute('role','dialog');fontMenu.setAttribute('tabindex','-1');fontMenu.setAttribute('aria-label',L('字体与字号','Font / sizes'));fontMenu.dataset.enAriaLabel='Font / sizes';fontMenu.dataset.zhAriaLabel='字体与字号';document.body.append(fontMenu);
   for(const id of ['figureFont','fontPt','lanePt','namePt','markerPt']){const label=$(id)?.closest('label');if(label)fontMenu.append(label);}
   const mkWeightWrap=document.createElement('div');mkWeightWrap.innerHTML=FT.weightField('markerWeightMenu',400);
   const mkWeightLabel=mkWeightWrap.firstElementChild;
@@ -15,13 +15,26 @@
   if($('markerWeightMenu'))$('markerWeightMenu').onchange=e=>{if(App.S){const w=+e.target.value;App.S.style.markerWeight=w===400?null:w;App.commit();}};
   const italicLabel=document.createElement('label');italicLabel.innerHTML='<span data-en="Italic lane names">泳道名统一斜体</span><input type="checkbox" id="laneItalic">';fontMenu.append(italicLabel);
   $('laneItalic').onchange=e=>{if(App.S){App.S.style.laneItalic=e.target.checked;App.commit();}};
-  const fontButton=document.createElement('button');fontButton.id='figureFontButton';fontButton.type='button';fontButton.className='btn sm ghost';fontButton.dataset.zh='字体与字号 ▾';fontButton.dataset.en='Font / sizes ▾';fontButton.textContent=L('字体与字号 ▾','Font / sizes ▾');toolbar.prepend(fontButton);
+  const fontButton=document.createElement('button');fontButton.id='figureFontButton';fontButton.type='button';fontButton.className='btn sm ghost';fontButton.setAttribute('aria-haspopup','dialog');fontButton.setAttribute('aria-expanded','false');fontButton.setAttribute('aria-controls','figureFontMenu');fontButton.dataset.zh='字体与字号 ▾';fontButton.dataset.en='Font / sizes ▾';fontButton.textContent=L('字体与字号 ▾','Font / sizes ▾');toolbar.prepend(fontButton);
   const unifyFigButton=document.createElement('button');unifyFigButton.id='btnUnifyHeightFig';unifyFigButton.type='button';unifyFigButton.className='btn sm ghost';unifyFigButton.dataset.zh='统一框高';unifyFigButton.dataset.en='Uniform height';unifyFigButton.textContent=L('统一框高','Uniform height');toolbar.append(unifyFigButton);
   unifyFigButton.onclick=e=>{e.stopPropagation();G.UI?.openUnifyHeightPopover?.(unifyFigButton,App.layoutColumns().length>1?'column':'all');};
   function placeFonts(){const r=fontButton.getBoundingClientRect();fontMenu.style.left=Math.max(6,Math.min(r.left,innerWidth-fontMenu.offsetWidth-6))+'px';fontMenu.style.top=Math.max(6,Math.min(r.bottom+5,innerHeight-fontMenu.offsetHeight-6))+'px';}
-  fontButton.onclick=async()=>{await G.UI.flushPending();fontMenu.classList.toggle('hidden');if(!fontMenu.classList.contains('hidden'))placeFonts();};
-  document.addEventListener('mousedown',e=>{if(!fontMenu.contains(e.target)&&!fontButton.contains(e.target))fontMenu.classList.add('hidden');});
-  window.addEventListener('resize',()=>{if(!fontMenu.classList.contains('hidden'))placeFonts();});fontMenu.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.isComposing){fontMenu.classList.add('hidden');fontButton.focus();e.stopPropagation();}});
+  const fontOpen=()=>!fontMenu.classList.contains('hidden');
+  const fontItems=()=>Array.from(fontMenu.querySelectorAll('select,input,button,a[href],[tabindex]')).filter(el=>!el.disabled&&el.tabIndex>=0&&el.offsetParent!==null);
+  function closeFontMenu(restore){if(!fontOpen())return;fontMenu.classList.add('hidden');fontButton.setAttribute('aria-expanded','false');if(restore)fontButton.focus();}
+  function openFontMenuUI(){fontMenu.classList.remove('hidden');fontButton.setAttribute('aria-expanded','true');placeFonts();const first=fontItems()[0];(first||fontMenu).focus?.();}
+  fontButton.onclick=async()=>{await G.UI.flushPending();if(fontOpen())closeFontMenu(false);else openFontMenuUI();};
+  document.addEventListener('mousedown',e=>{if(fontOpen()&&!fontMenu.contains(e.target)&&!fontButton.contains(e.target))closeFontMenu(false);});
+  window.addEventListener('resize',()=>{if(fontOpen())placeFonts();});
+  document.addEventListener('keydown',e=>{if(e.isComposing||!fontOpen())return;if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();closeFontMenu(true);}},true);
+  fontMenu.addEventListener('keydown',e=>{
+    if(e.isComposing)return;
+    if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();closeFontMenu(true);return;}
+    if(e.key!=='Tab')return;
+    const list=fontItems();if(!list.length)return;const first=list[0],last=list[list.length-1],i=list.indexOf(document.activeElement);
+    if(e.shiftKey&&(i<=0)){e.preventDefault();last.focus();}
+    else if(!e.shiftKey&&(i===-1||i===list.length-1)){e.preventDefault();first.focus();}
+  });
   // Keep the established control ID for state synchronisation and previous project values.
   const old=$('labelAngle'),hidden=document.createElement('input');hidden.type='hidden';hidden.id='labelAngle';old.replaceWith(hidden);
   const leftover=hidden.parentElement.querySelector('label[data-en="Lane name angle"]');if(leftover)leftover.remove();
@@ -73,7 +86,7 @@
       if(redo&&state.redo.length){const next=state.redo.pop();state.undo.push(next);restore(state,next);}else if(!redo&&state.undo.length>1){state.redo.push(state.undo.pop());restore(state,state.undo.at(-1));}refresh();
     },true);
   }
-  function sync(){if(state&&api.current!==state.edit)state=null;const S=App.S;toolbar.querySelectorAll('input,select,button').forEach(e=>e.disabled=!S);if(unifyFigButton)unifyFigButton.disabled=!S||!S.rows.some(r=>!r.hidden);if(!S){$('angleMode').value='auto';$('angleSlider').classList.add('hidden');$('angleNumber').classList.add('hidden');angleUnit.classList.add('hidden');return;}$('figureFont').value=FT.fontName(S.style.fontFamily);if($('markerWeightMenu'))$('markerWeightMenu').value=String(FT.weightOf(S.style.markerWeight));const a=FT.angle(S.style.labelAngle),auto=a==='auto';$('angleMode').value=auto?'auto':'manual';$('angleSlider').disabled=auto;$('angleNumber').disabled=auto;$('angleSlider').classList.toggle('hidden',auto);$('angleNumber').classList.toggle('hidden',auto);angleUnit.classList.toggle('hidden',auto);$('angleSlider').value=auto?45:a;$('angleNumber').value=auto?45:a;}
-  function openFontMenu(){if(!App.S)return;fontMenu.classList.remove('hidden');placeFonts();}
+  function sync(){if(state&&api.current!==state.edit)state=null;const S=App.S,hasFig=!!(S&&S.rows.length&&(App.curStep||S.step)>=3);toolbar.classList.toggle('hidden',!hasFig);toolbar.querySelectorAll('input,select,button').forEach(e=>e.disabled=!S);if(unifyFigButton)unifyFigButton.disabled=!S||!S.rows.some(r=>!r.hidden);if(!S){$('angleMode').value='auto';$('angleSlider').classList.add('hidden');$('angleNumber').classList.add('hidden');angleUnit.classList.add('hidden');return;}$('figureFont').value=FT.fontName(S.style.fontFamily);if($('markerWeightMenu'))$('markerWeightMenu').value=String(FT.weightOf(S.style.markerWeight));const a=FT.angle(S.style.labelAngle),auto=a==='auto';$('angleMode').value=auto?'auto':'manual';$('angleSlider').disabled=auto;$('angleNumber').disabled=auto;$('angleSlider').classList.toggle('hidden',auto);$('angleNumber').classList.toggle('hidden',auto);angleUnit.classList.toggle('hidden',auto);$('angleSlider').value=auto?45:a;$('angleNumber').value=auto?45:a;}
+  function openFontMenu(){if(!App.S)return;openFontMenuUI();}
   App.on(()=>{sync();$('laneItalic').checked=!!App.S?.style.laneItalic;angleUnit.classList.toggle('hidden',!App.S||FT.angle(App.S.style.labelAngle)==='auto');});G.I18N?.apply(toolbar);G.I18N?.apply(fontMenu);G.I18N?.apply(controls);G.I18N?.onChange(()=>{fontButton.textContent=L('字体与字号 ▾','Font / sizes ▾');unifyFigButton.textContent=L('统一框高','Uniform height');sync();});G.Formatting={opened,closed,sync,openFontMenu};sync();angleUnit.classList.add('hidden');
 })(window);

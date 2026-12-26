@@ -3,8 +3,10 @@
  const App=G.BApp,FT=G.FigureText,N=G.WBNotes,L=G.L||(zh=>zh),f=v=>String(Math.round(v*100)/100),LEAD=1.18;
  function alongSpan(at,len,span){
   const want=at!=null&&at!==''&&Number.isFinite(+at)?Math.min(1,Math.max(0,+at)):0.5;
-  const half=span>0?Math.min(0.5,len/span/2):0;
-  return half>=0.5?0.5:half+want*(1-2*half);
+  if(!(span>0))return 0.5;
+  const usable=span-len;
+  if(usable>0.5)return (len/2+want*usable)/span;
+  return want;
  }
  function build(o){
   const {S,column,preview:P,forPPT,regions,rowBoxes,W,H,pt,measure,vertical,text,textLines,grow}=o,els=[],slices=[],hits=[],byId=new Map(rowBoxes.map(r=>[r.id,r]));
@@ -19,42 +21,55 @@
    const m=FT.metrics(typeof label==='object'?label:{name:label},size,S.style.fontFamily,false,wt);
    const hasAngle=a.angle!=null&&a.angle!==''&&Number.isFinite(+a.angle);
    const ang=hasAngle?Math.max(-180,Math.min(180,+a.angle)):(a.pos!=='below'&&a.vertical?-90:0);
-   const rad=ang*Math.PI/180,cs=Math.cos(rad),sn=Math.sin(rad),tw=m.width,th=Math.max(size,m.ascent+m.descent),vh=Math.max(m.ascent,m.descent);
-   const hw=tw/2*Math.abs(cs)+vh*Math.abs(sn),hh=tw/2*Math.abs(sn)+vh*Math.abs(cs);
+   const rad=ang*Math.PI/180,cs=Math.cos(rad),sn=Math.sin(rad),tw=m.width,th=Math.max(size,m.ascent+m.descent);
+   const base=size*0.35,asc=m.ascent,desc=m.descent;
    const hasAt=a.at!=null&&a.at!==''&&Number.isFinite(+a.at);
+   const specialBelow=a.pos==='below'&&Math.abs(ang)<0.01&&!hasAt;
+   const rotated=!!(ang||hasAt||a.pos==='below')&&!specialBelow;
+   // exact glyph corners relative to the text origin (x,y); rotated groups draw at baseline 0.35*size
+   const local=c=>{
+    if(c==='rot')return[[-tw/2,base-asc],[tw/2,base-asc],[tw/2,base+desc],[-tw/2,base+desc]];
+    if(c==='below')return[[-tw/2,-(asc+desc)/2],[tw/2,-(asc+desc)/2],[tw/2,(asc+desc)/2],[-tw/2,(asc+desc)/2]];
+    const isRight=a.pos==='right';
+    return isRight?[[0,base-asc],[tw,base-asc],[tw,base+desc],[0,base+desc]]:[[-tw,base-asc],[0,base-asc],[0,base+desc],[-tw,base+desc]];
+   };
+   const localCorners=rotated?local('rot'):a.pos==='below'?local('below'):local('horiz');
+   let hw=tw/2,hh=Math.max(th/2,Math.max(asc,desc));
+   if(rotated){
+    const ext=local('rot').map(([lx,ly])=>[lx*cs-ly*sn,lx*sn+ly*cs]);
+    hw=Math.max(...ext.map(p=>Math.abs(p[0])));hh=Math.max(...ext.map(p=>Math.abs(p[1])));
+   }
    let x,y,anchor='middle',box;
    if(a.pos==='below'){
     x=(hasAt?W*alongSpan(a.at,hw*2,W):W/2)+(a.dx||0);
     y=bottom+size*0.6+hh+(a.dy||0);
-    box={x:x-hw,y:y-hh,w:hw*2,h:hh*2};
-    bottom=Math.max(bottom,y+hh);
    }else{
     const isRight=a.pos==='right',extent=isRight?right:left,spanTop=row?row.y:0,spanH=row?row.h:H;
     if(hasAt||hasAngle){
      x=(isRight?W+extent+size*0.45+hw:-extent-size*0.45-hw)+(a.dx||0);
      y=(hasAt?spanTop+spanH*alongSpan(a.at,hh*2,spanH):spanTop+spanH/2)+(a.dy||0);
-     box={x:x-hw,y:y-hh,w:hw*2,h:hh*2};
-    }else{
-     const vertical=!!a.vertical,ym=spanTop+spanH/2;
+    }else if(rotated){
+     const ym=spanTop+spanH/2;
      x=(isRight?W+extent+size*.7:-extent-size*.7)+(a.dx||0);y=ym+(a.dy||0);
-     box=vertical?{x:x-th/2,y:y-tw/2,w:th,h:tw}:{x:isRight?x:x-tw,y:y-th/2,w:tw,h:th};
-     if(!vertical)anchor=isRight?'start':'end';
+    }else{
+     x=(isRight?W+extent+size*.7:-extent-size*.7)+(a.dx||0);y=spanTop+spanH/2+(a.dy||0);
+     anchor=isRight?'start':'end';
     }
-    if(isRight)right=Math.max(right,box.x+box.w-W);else left=Math.max(left,-box.x);
    }
-   let g=ang||hasAt||a.pos==='below'
-    ?(Math.abs(ang)<0.01&&!hasAt&&a.pos==='below'
-      ?text(label,x,y+(m.ascent-m.descent)/2,size,'middle',` fill="${FT.color(a.color)}"`,wt)
-      :`<g transform="translate(${f(x)},${f(y)}) rotate(${f(ang)})">${text(label,0,size*.35,size,'middle',` fill="${FT.color(a.color)}"`,wt)}</g>`)
+   const placed=rotated?localCorners.map(([lx,ly])=>[x+lx*cs-ly*sn,y+lx*sn+ly*cs]):localCorners.map(([lx,ly])=>[x+lx,y+ly]);
+   const minX=Math.min(...placed.map(p=>p[0])),maxX=Math.max(...placed.map(p=>p[0])),minY=Math.min(...placed.map(p=>p[1])),maxY=Math.max(...placed.map(p=>p[1]));
+   box={x:minX,y:minY,w:maxX-minX,h:maxY-minY};
+   if(a.pos==='below')bottom=Math.max(bottom,maxY);
+   else if(a.pos==='right')right=Math.max(right,maxX-W);
+   else left=Math.max(left,-minX);
+   let g=a.pos==='below'&&specialBelow
+    ?text(label,x,y+(m.ascent-m.descent)/2,size,'middle',` fill="${FT.color(a.color)}"`,wt)
+    :rotated?`<g transform="translate(${f(x)},${f(y)}) rotate(${f(ang)})">${text(label,0,size*.35,size,'middle',` fill="${FT.color(a.color)}"`,wt)}</g>`
     :text(label,x,y+size*.35,size,anchor,` fill="${FT.color(a.color)}"`,wt);
    if(P)g=`<rect x="${f(box.x-2)}" y="${f(box.y-2)}" width="${f(Math.max(8,box.w+4))}" height="${f(Math.max(8,box.h+4))}" fill="transparent"/>`+g;
    els.push(wrap(a,g));
-   if(ang||hasAt||a.pos==='below'){
-    for(const [lx,ly] of [[-tw/2,-m.ascent],[tw/2,-m.ascent],[tw/2,m.descent],[-tw/2,m.descent]]){
-     const gx=x+lx*cs-ly*sn,gy=y+lx*sn+ly*cs;grow(gx,gy,gx,gy);
-    }
-   }else grow(box.x,box.y,box.x+box.w,box.y+box.h);
-   hits.push({id:a.id,kind:'label',...box,spanW:W,spanH:row?row.h:H,spanY:row?row.y:0});
+   for(const [gx,gy] of placed)grow(gx,gy,gx,gy);
+   hits.push({id:a.id,kind:'label',...box,spanW:W,spanH:row?row.h:H,spanY:row?row.y:0,span:a.pos==='below'?W:(row?row.h:H),along:a.pos==='below'?box.w:box.h});
   }
   const insetRightBase=W+right+10,insetLeftBase=-left-10;
   let rightInsetY=0,leftInsetY=0;
@@ -151,7 +166,7 @@
     const acol=FT.color(a.color,S.style.invert?'#000':'#fff');
     g+=`<line x1="${f(tailX)}" y1="${f(tailY)}" x2="${f(bxk)}" y2="${f(byk)}" stroke="${acol}" stroke-width="${f(lw)}"/>`+
        `<path d="M${f(hx)},${f(hy)} L${f(w1x)},${f(w1y)} L${f(w2x)},${f(w2y)} Z" fill="${acol}"/>`;
-    grow(tailX,tailY,tailX,tailY);grow(hx,hy,hx,hy);
+    grow(tailX,tailY,tailX,tailY);grow(hx,hy,hx,hy);grow(w1x,w1y,w1x,w1y);grow(w2x,w2y,w2x,w2y);
    }
    if(labelLines.length){
     const extra=raw?` fill="${col}"`:` fill="${phCol}"`;
