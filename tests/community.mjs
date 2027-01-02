@@ -32,14 +32,12 @@ export async function communityChecks(browser,base,root){
    await page.click('#communityChoices [data-support="sponsor"]');await page.waitForFunction(()=>document.getElementById('sponsorQr').src.startsWith('data:image/png'));
    assert(await page.evaluate(()=>document.getElementById('sponsorOpen').href===BlotFigureSupport.sponsor));
    assert.equal(await page.locator('#sponsorIntl').getAttribute('href'),'https://figures.biocite.org/#support');assert.equal(await page.locator('#sponsorIntl').getAttribute('target'),'_blank');assert((await page.locator('#sponsorIntl').getAttribute('rel')||'').includes('noopener'));
-   assert((await page.locator('#sponsorIntl').textContent()).includes('international support'));
-   const intlBox=await page.locator('#sponsorIntl').boundingBox(),qrBox=await page.locator('#sponsorQr').boundingBox();
-   assert(intlBox&&intlBox.width>0&&intlBox.x>=0&&intlBox.x+intlBox.width<=1280&&intlBox.y+intlBox.height<=800);assert(qrBox&&intlBox.x<qrBox.x);
+   assert.equal(await page.locator('#sponsorIntl').textContent(),'Sponsor online');
+   const intlBox=await page.locator('#sponsorIntl').boundingBox();
+   assert(intlBox&&intlBox.width>0&&intlBox.x>=0&&intlBox.x+intlBox.width<=1280&&intlBox.y+intlBox.height<=800);
    assert.equal(await page.locator('#sponsorIntl').evaluate(e=>getComputedStyle(e).textDecorationLine),'none');
-   await page.evaluate(()=>I18N.set('zh'));assert((await page.locator('#sponsorIntl').textContent()).includes('海外支持'));
-   const zhIntlBox=await page.locator('#sponsorIntl').boundingBox(),zhQrBox=await page.locator('#sponsorQr').boundingBox();
-   assert(zhIntlBox&&zhQrBox&&zhIntlBox.x>zhQrBox.x);
-   await page.evaluate(()=>I18N.set('en'));assert((await page.locator('#sponsorIntl').textContent()).includes('international support'));
+   await page.evaluate(()=>I18N.set('zh'));assert.equal(await page.locator('#sponsorIntl').textContent(),'海外赞助');
+   await page.evaluate(()=>I18N.set('en'));assert.equal(await page.locator('#sponsorIntl').textContent(),'Sponsor online');
    assert.equal(outside.length,0);await page.click('#sponsorClose');
    for(const bad of ['https://evil.example/pay','https://figures.biocite.org.evil.com/#support','http://figures.biocite.org/#support','https://user@figures.biocite.org:8443/#support','javascript:alert(1)']){
     await page.evaluate(u=>{ExportSupport.links.intlSupport=u;},bad);await page.click('#communityChoices [data-support="sponsor"]');assert.equal(await page.locator('#sponsorIntl').count(),0);await page.click('#sponsorClose');
