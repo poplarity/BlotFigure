@@ -28,8 +28,23 @@ export async function communityChecks(browser,base,root){
    await page.click('#feedbackClose');
   });
   await check('Support uses the existing configured destination and does not start payment',async()=>{
+   await page.setViewportSize({width:1280,height:800});
    await page.click('#communityChoices [data-support="sponsor"]');await page.waitForFunction(()=>document.getElementById('sponsorQr').src.startsWith('data:image/png'));
-   assert(await page.evaluate(()=>document.getElementById('sponsorOpen').href===BlotFigureSupport.sponsor));assert.equal(outside.length,0);await page.click('#sponsorClose');await page.click('#communityClose');
+   assert(await page.evaluate(()=>document.getElementById('sponsorOpen').href===BlotFigureSupport.sponsor));
+   assert.equal(await page.locator('#sponsorIntl').getAttribute('href'),'https://figures.biocite.org/#support');assert.equal(await page.locator('#sponsorIntl').getAttribute('target'),'_blank');assert((await page.locator('#sponsorIntl').getAttribute('rel')||'').includes('noopener'));
+   assert((await page.locator('#sponsorIntl').textContent()).includes('international support'));
+   const intlBox=await page.locator('#sponsorIntl').boundingBox(),qrBox=await page.locator('#sponsorQr').boundingBox();
+   assert(intlBox&&intlBox.width>0&&intlBox.x>=0&&intlBox.x+intlBox.width<=1280&&intlBox.y+intlBox.height<=800);assert(qrBox&&intlBox.x<qrBox.x);
+   assert.equal(await page.locator('#sponsorIntl').evaluate(e=>getComputedStyle(e).textDecorationLine),'none');
+   await page.evaluate(()=>I18N.set('zh'));assert((await page.locator('#sponsorIntl').textContent()).includes('海外支持'));
+   const zhIntlBox=await page.locator('#sponsorIntl').boundingBox(),zhQrBox=await page.locator('#sponsorQr').boundingBox();
+   assert(zhIntlBox&&zhQrBox&&zhIntlBox.x>zhQrBox.x);
+   await page.evaluate(()=>I18N.set('en'));assert((await page.locator('#sponsorIntl').textContent()).includes('international support'));
+   assert.equal(outside.length,0);await page.click('#sponsorClose');
+   for(const bad of ['https://evil.example/pay','https://figures.biocite.org.evil.com/#support','http://figures.biocite.org/#support','https://user@figures.biocite.org:8443/#support','javascript:alert(1)']){
+    await page.evaluate(u=>{ExportSupport.links.intlSupport=u;},bad);await page.click('#communityChoices [data-support="sponsor"]');assert.equal(await page.locator('#sponsorIntl').count(),0);await page.click('#sponsorClose');
+   }
+   await page.evaluate(()=>{ExportSupport.links.intlSupport=BlotFigureSupport.intlSupport;});await page.click('#communityClose');await page.setViewportSize({width:1280,height:900});
   });
   await page.goto(base+'/index.html?demo=1&lang=en');await page.waitForFunction(()=>document.title.startsWith('READY '),null,{timeout:180000});await page.evaluate(()=>{UI.openStep(5);PrefStorage.setItem('blotfig.preflight','0');});
   await check('Success reminders follow downloads and can reappear; failed exports show no reminder',async()=>{
@@ -40,7 +55,7 @@ export async function communityChecks(browser,base,root){
    const before=await page.evaluate(()=>JSON.stringify(BApp.S));await page.click('#btnCommunity');await page.click('#communityClose');await page.click('#btnHelp');await page.click('#btnHelpUpdates');await page.click('#updatesClose');await page.click('#btnHelpClose');assert.equal(await page.evaluate(()=>JSON.stringify(BApp.S)),before);
   });
   await check('Single-file offline history and feedback copy fallback remain available',async()=>{
-   const p=await ctx.newPage();await p.goto(pathToFileURL(path.join(root,'dist/BlotFigure.html')).href+'?lang=en');await p.click('#btnUpdatesStart');assert(await p.locator('#updatesHistory').count());await p.click('#updatesClose');await p.click('#btnCommunity');await p.click('#communityChoices [data-support="feedback"]');assert(await p.locator('#feedbackSend').isDisabled());assert(await p.locator('#feedbackCopy').isVisible());await p.close();
+   const p=await ctx.newPage();await p.goto(pathToFileURL(path.join(root,'dist/BlotFigure.html')).href+'?lang=en');await p.click('#btnUpdatesStart');assert(await p.locator('#updatesHistory').count());await p.click('#updatesClose');await p.click('#btnCommunity');await p.click('#communityChoices [data-support="sponsor"]');assert.equal(await p.locator('#sponsorIntl').getAttribute('href'),'https://figures.biocite.org/#support');await p.click('#sponsorClose');await p.click('#communityChoices [data-support="feedback"]');assert(await p.locator('#feedbackSend').isDisabled());assert(await p.locator('#feedbackCopy').isVisible());await p.close();
   });
   await check('No automatic network requests or JavaScript errors',async()=>{assert.deepEqual(outside,[]);assert.deepEqual(errors,[]);});
  }finally{await ctx.close();}
