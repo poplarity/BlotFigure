@@ -27,20 +27,22 @@ export async function communityChecks(browser,base,root){
    await page.waitForFunction(()=>document.getElementById('feedbackStatus').classList.contains('success'));assert.equal(payloads.length,2);for(const p of payloads){assert.equal(p.version,version);assert(p._subject.startsWith('BlotFigure'));assert.deepEqual(Object.keys(p).sort(),['category','message','version','_subject','_url','_template','_honey','email'].sort());}
    await page.click('#feedbackClose');
   });
-  await check('Support uses the existing configured destination and does not start payment',async()=>{
+  await check('Support shows coffee link in English, Alipay QR in Chinese, and does not start payment',async()=>{
    await page.setViewportSize({width:1280,height:800});
-   await page.click('#communityChoices [data-support="sponsor"]');await page.waitForFunction(()=>document.getElementById('sponsorQr').src.startsWith('data:image/png'));
-   assert(await page.evaluate(()=>document.getElementById('sponsorOpen').href===BlotFigureSupport.sponsor));
+   await page.click('#communityChoices [data-support="sponsor"]');await page.waitForSelector('#sponsorCoffee svg');
+   assert.equal(await page.locator('#sponsorQr').count(),0);
    assert.equal(await page.locator('#sponsorIntl').getAttribute('href'),'https://figures.biocite.org/#support');assert.equal(await page.locator('#sponsorIntl').getAttribute('target'),'_blank');assert((await page.locator('#sponsorIntl').getAttribute('rel')||'').includes('noopener'));
-   assert.equal(await page.locator('#sponsorIntl').textContent(),'Sponsor online');
+   assert.equal(await page.locator('#sponsorIntl').textContent(),'Buy me a coffee');
    const intlBox=await page.locator('#sponsorIntl').boundingBox();
    assert(intlBox&&intlBox.width>0&&intlBox.x>=0&&intlBox.x+intlBox.width<=1280&&intlBox.y+intlBox.height<=800);
    assert.equal(await page.locator('#sponsorIntl').evaluate(e=>getComputedStyle(e).textDecorationLine),'none');
-   await page.evaluate(()=>I18N.set('zh'));assert.equal(await page.locator('#sponsorIntl').textContent(),'海外赞助');
-   await page.evaluate(()=>I18N.set('en'));assert.equal(await page.locator('#sponsorIntl').textContent(),'Sponsor online');
+   await page.evaluate(()=>I18N.set('zh'));await page.waitForFunction(()=>document.getElementById('sponsorQr')?.src.startsWith('data:image/png'));
+   assert(await page.evaluate(()=>document.getElementById('sponsorOpen').href===BlotFigureSupport.sponsor));
+   assert.equal(await page.locator('#sponsorIntl').count(),0);assert.equal(await page.locator('#sponsorCoffee').count(),0);
+   await page.evaluate(()=>I18N.set('en'));await page.waitForSelector('#sponsorCoffee svg');assert.equal(await page.locator('#sponsorIntl').textContent(),'Buy me a coffee');
    assert.equal(outside.length,0);await page.click('#sponsorClose');
    for(const bad of ['https://evil.example/pay','https://figures.biocite.org.evil.com/#support','http://figures.biocite.org/#support','https://user@figures.biocite.org:8443/#support','javascript:alert(1)']){
-    await page.evaluate(u=>{ExportSupport.links.intlSupport=u;},bad);await page.click('#communityChoices [data-support="sponsor"]');assert.equal(await page.locator('#sponsorIntl').count(),0);await page.click('#sponsorClose');
+    await page.evaluate(u=>{ExportSupport.links.intlSupport=u;},bad);await page.click('#communityChoices [data-support="sponsor"]');assert.equal(await page.locator('#sponsorIntl').count(),0);assert.equal(await page.locator('#sponsorCoffee').count(),0);assert.equal(await page.locator('#sponsorQr').count(),1);await page.click('#sponsorClose');
    }
    await page.evaluate(()=>{ExportSupport.links.intlSupport=BlotFigureSupport.intlSupport;});await page.click('#communityClose');await page.setViewportSize({width:1280,height:900});
   });
